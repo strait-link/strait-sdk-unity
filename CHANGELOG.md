@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.8 (10 Dec 2026)
+
+- `doctor()` fixes point where a developer can act, in the V13 dashboard's words (shared-spec ADR 0002 amendment,
+  10 Dec 2026): app IDs and fingerprints → "step 2 of your developer page or Settings › Your app and website"; the
+  publishable key and link domain → "step 1 of your developer page"; a secret key in the app → revoke it in "your
+  developer page › Keys". No retired screen names (Get started, Apps & stores, Secret keys). Same wording in every
+  Strait SDK and the CLI; doctor vectors regenerated (byte-identical copies).
+
 ## 0.9.7 (10 Nov 2026)
 
 - `setUserId` lower-cases an email the same way in every Strait SDK and the engine (contract B27 v16, shared-spec

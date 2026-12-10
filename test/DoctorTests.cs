@@ -47,7 +47,7 @@ namespace Strait.Tests
         [InlineData("st_test_x")]
         public void KeySecret(string k) => Assert.Equal(
             F("key.secret", "error", "This is a secret key, not the publishable key",
-                "Use the publishable key (st_pub_…) from Dashboard → Get started, and revoke this secret key in Dashboard → Settings → Secret keys: it has been inside your app."),
+                "Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in your developer page › Keys: it has been inside your app."),
             Key(k));
 
         [Theory]
@@ -55,7 +55,7 @@ namespace Strait.Tests
         [InlineData("bk_pub_x")]
         [InlineData("pub_live_x")]
         public void KeyInvalid(string k) => Assert.Equal(
-            F("key.invalid", "error", "Not a publishable key", "Copy the publishable key (st_pub_…) from Dashboard → Get started."),
+            F("key.invalid", "error", "Not a publishable key", "Copy the publishable key (st_pub_…) from step 1 of your developer page."),
             Key(k));
 
         [Fact]
@@ -76,7 +76,7 @@ namespace Strait.Tests
             {
                 KeyOk,
                 F("endpoint.invalid", "error", "The endpoint isn't an https link domain",
-                    "Set endpoint to your link domain from Dashboard → Get started, e.g. https://<handle>.strait.link."),
+                    "Set endpoint to your link domain from step 1 of your developer page, e.g. https://<handle>.strait.link."),
             }, r.Findings);
             Assert.False(r.Ok);
         }
@@ -102,7 +102,7 @@ namespace Strait.Tests
             var r = Host(platform, new DoctorFile(null, null));
             Assert.Equal(new[] { "key.ok", "host.unreachable" }, Ids(r));
             Assert.Equal(F("host.unreachable", "error", "Can't reach acme.strait.link",
-                "Check that endpoint is your link domain (Dashboard → Get started) and that this device is online."), r.Findings[1]);
+                "Check that endpoint is your link domain (step 1 of your developer page) and that this device is online."), r.Findings[1]);
             Assert.False(r.Ok);
         }
 
@@ -120,7 +120,7 @@ namespace Strait.Tests
             var r = Host(platform, new DoctorFile(status, body));
             Assert.Equal(new[] { "key.ok", "host.file_missing" }, Ids(r));
             Assert.Equal(F("host.file_missing", "error", $"acme.strait.link doesn't serve {FileName(platform)}",
-                "Use your Strait link domain as endpoint (Dashboard → Get started); Strait serves this file there."), r.Findings[1]);
+                "Use your Strait link domain as endpoint (step 1 of your developer page); Strait serves this file there."), r.Findings[1]);
         }
 
         [Theory]
@@ -130,7 +130,7 @@ namespace Strait.Tests
         {
             var r = Host(platform, Ok200(platform == "android" ? "[]" : Aasa()));
             Assert.Equal(F("app.none", "error", $"No {(platform == "android" ? "Android" : "iOS")} app is set up for acme.strait.link",
-                $"Fill in Dashboard → Apps & stores ({(platform == "android" ? "package name and SHA-256 fingerprint" : "Team ID and bundle ID")}), wait a minute, then check again. Already done? Make sure acme.strait.link is your link domain from Dashboard → Get started."), r.Findings[1]);
+                $"Fill in step 2 of your developer page or Settings › Your app and website ({(platform == "android" ? "package name and SHA-256 fingerprint" : "Team ID and bundle ID")}), wait a minute, then check again. Already done? Make sure acme.strait.link is your link domain from step 1 of your developer page."), r.Findings[1]);
             Assert.False(r.Ok);
         }
 
@@ -164,7 +164,7 @@ namespace Strait.Tests
         {
             var r = Android("com.acme.app", OTHER_FP);
             Assert.Equal(F("cert.missing", "error", "This build's signing certificate isn't listed for com.acme.app",
-                $"Add {OTHER_FP} in Dashboard → Apps & stores. Debug, release and Play App Signing keys each have their own fingerprint."),
+                $"Add {OTHER_FP} in step 2 of your developer page or Settings › Your app and website. Debug, release and Play App Signing keys each have their own fingerprint."),
                 ById(r, "cert.missing"));
             Assert.False(r.Ok);
         }
@@ -179,7 +179,7 @@ namespace Strait.Tests
         public void Android_AppMissing_ListsWhatIsThere_NoCertCheck() => Assert.Equal(new[]
         {
             F("app.missing", "error", "acme.strait.link doesn't list com.acme.nope",
-                "Add com.acme.nope in Dashboard → Apps & stores (listed now: com.acme.app, com.acme.other)."),
+                "Add com.acme.nope in step 2 of your developer page or Settings › Your app and website (listed now: com.acme.app, com.acme.other)."),
         }, Android("com.acme.nope", FP).Findings.Skip(1));
 
         [Theory]
@@ -215,7 +215,7 @@ namespace Strait.Tests
         [Fact]
         public void Ios_AppMissing() => Assert.Equal(
             F("app.missing", "error", "acme.strait.link doesn't list in.other.app",
-                "Add in.other.app in Dashboard → Apps & stores (listed now: TEAM123456.com.acme.app, TEAM123456.com.acme.clip)."),
+                "Add in.other.app in step 2 of your developer page or Settings › Your app and website (listed now: TEAM123456.com.acme.app, TEAM123456.com.acme.clip)."),
             ById(Ios("in.other.app"), "app.missing"));
 
         [Fact]
@@ -316,7 +316,7 @@ namespace Strait.Tests
             Assert.Equal(new[]
             {
                 "[Strait doctor] ok key.ok: Publishable key is set",
-                "[Strait doctor] error host.file_missing: acme.strait.link doesn't serve assetlinks.json. Fix: Use your Strait link domain as endpoint (Dashboard → Get started); Strait serves this file there.",
+                "[Strait doctor] error host.file_missing: acme.strait.link doesn't serve assetlinks.json. Fix: Use your Strait link domain as endpoint (step 1 of your developer page); Strait serves this file there.",
             }, lines);
         }
     }

@@ -31,7 +31,7 @@ A tap opens the exact screen, and every link open and install is recorded in you
 `strait-sdk-unity` (C#)
 
 Deep links and deferred deep links for Unity games, part of [Strait](https://straitlink.in).
-Version **0.9.7**. It follows the Strait SDK contract like the React Native reference SDK,
+Version **0.9.8**. It follows the Strait SDK contract like the React Native reference SDK,
 except that `LinkEvent` has no `referralCode` yet (referrals are a preview, contract B21).
 
 The library is plain C# (`netstandard2.1`) with **no UnityEngine dependency**, so
@@ -89,7 +89,7 @@ Requires Unity 2021.2+ with **Api Compatibility Level = .NET Standard 2.1**.
 Unity **Window → Package Manager → + → Add package from git URL…**:
 
 ```text
-https://github.com/strait-link/strait-sdk-unity.git?path=src#v0.9.7
+https://github.com/strait-link/strait-sdk-unity.git?path=src#v0.9.8
 ```
 
 Or with [OpenUPM](https://openupm.com): `openupm add com.strait.sdk`.
@@ -286,7 +286,7 @@ characters are not sent (and clear the previous one). Anyone with your publishab
 ### Check your setup (doctor)
 
 Most "the link opens the browser, not my game" problems are setup: the game's package / bundle ID or its
-Android signing certificate isn't listed in Dashboard → Apps & stores, or a secret key is in the game.
+Android signing certificate isn't listed in step 2 of your developer page or Settings › Your app and website, or a secret key is in the game.
 `Doctor()` checks your key, your endpoint and your link host's `/.well-known/assetlinks.json` (Android) or
 `/.well-known/apple-app-site-association` (iOS) against this game (contract B23). It makes one GET, never
 throws, logs each finding and returns a `DoctorReport`. Call it in debug builds only; it never runs by itself.
@@ -306,7 +306,7 @@ You should see (all set up, Android):
 On iOS the listed app shows with its Team ID (`<handle>.strait.link lists ABCDE12345.com.yourcompany.game`).
 `report.Ok` is false when any finding is an `error`; each one's `Fix` says what to change, e.g.
 `[Strait doctor] error app.missing: <handle>.strait.link doesn't list com.yourcompany.game. Fix: Add
-com.yourcompany.game in Dashboard → Apps & stores (listed now: …).` In the Editor (`Platform = "other"`) it
+com.yourcompany.game in step 2 of your developer page or Settings › Your app and website (listed now: …).` In the Editor (`Platform = "other"`) it
 checks the key and endpoint only. Intent filters and Associated Domains stay with the free web checker and the
 docs: the SDK can't see them. `Doctor.Findings(...)` is the same check as a pure function over a file you
 fetched yourself.

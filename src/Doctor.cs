@@ -79,13 +79,13 @@ namespace Strait
             if (key.StartsWith("st_pub_", StringComparison.Ordinal)) out_.Add(Ok("key.ok", "Publishable key is set"));
             else if (key.StartsWith("st_live_", StringComparison.Ordinal) || key.StartsWith("st_test_", StringComparison.Ordinal))
                 out_.Add(Err("key.secret", "This is a secret key, not the publishable key",
-                    "Use the publishable key (st_pub_…) from Dashboard → Get started, and revoke this secret key in Dashboard → Settings → Secret keys: it has been inside your app."));
-            else out_.Add(Err("key.invalid", "Not a publishable key", "Copy the publishable key (st_pub_…) from Dashboard → Get started."));
+                    "Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in your developer page › Keys: it has been inside your app."));
+            else out_.Add(Err("key.invalid", "Not a publishable key", "Copy the publishable key (st_pub_…) from step 1 of your developer page."));
 
             var host = Host(endpoint);
             if (host == null)
                 out_.Add(Err("endpoint.invalid", "The endpoint isn't an https link domain",
-                    "Set endpoint to your link domain from Dashboard → Get started, e.g. https://<handle>.strait.link."));
+                    "Set endpoint to your link domain from step 1 of your developer page, e.g. https://<handle>.strait.link."));
             else if (file != null) out_.AddRange(HostFindings(platform, appId, certSha256, host, file));
             return new DoctorReport(out_);
         }
@@ -94,14 +94,14 @@ namespace Strait
         {
             bool android = platform != "ios";
             if (file.Status == null)
-                return new[] { Err("host.unreachable", $"Can't reach {host}", "Check that endpoint is your link domain (Dashboard → Get started) and that this device is online.") };
+                return new[] { Err("host.unreachable", $"Can't reach {host}", "Check that endpoint is your link domain (step 1 of your developer page) and that this device is online.") };
             var apps = file.Status == 200 ? ListedApps(android, file.Body) : NotConfigured(file) ? new List<(string Id, List<string> Fps)>() : null;
             if (apps == null)
                 return new[] { Err("host.file_missing", $"{host} doesn't serve {(android ? "assetlinks.json" : "apple-app-site-association")}",
-                    "Use your Strait link domain as endpoint (Dashboard → Get started); Strait serves this file there.") };
+                    "Use your Strait link domain as endpoint (step 1 of your developer page); Strait serves this file there.") };
             if (apps.Count == 0)
                 return new[] { Err("app.none", $"No {(android ? "Android" : "iOS")} app is set up for {host}",
-                    $"Fill in Dashboard → Apps & stores ({(android ? "package name and SHA-256 fingerprint" : "Team ID and bundle ID")}), wait a minute, then check again. Already done? Make sure {host} is your link domain from Dashboard → Get started.") };
+                    $"Fill in step 2 of your developer page or Settings › Your app and website ({(android ? "package name and SHA-256 fingerprint" : "Team ID and bundle ID")}), wait a minute, then check again. Already done? Make sure {host} is your link domain from step 1 of your developer page.") };
 
             var listed = string.Join(", ", apps.Select(a => a.Id));
             var app = appId?.Trim();
@@ -110,7 +110,7 @@ namespace Strait
             // iOS can't read its Team ID at runtime: match the bundle ID suffix, show the full appID.
             var match = apps.FirstOrDefault(a => android ? a.Id == app : a.Id.EndsWith("." + app, StringComparison.Ordinal));
             if (match.Id == null)
-                return new[] { Err("app.missing", $"{host} doesn't list {app}", $"Add {app} in Dashboard → Apps & stores (listed now: {listed}).") };
+                return new[] { Err("app.missing", $"{host} doesn't list {app}", $"Add {app} in step 2 of your developer page or Settings › Your app and website (listed now: {listed}).") };
 
             var found = new List<DoctorFinding> { Ok("app.listed", $"{host} lists {match.Id}") };
             var cert = android ? NormalizeFingerprint(certSha256 ?? "") : "";
@@ -118,7 +118,7 @@ namespace Strait
                 found.Add(match.Fps.Contains(cert)
                     ? Ok("cert.listed", "This build's signing certificate is listed")
                     : Err("cert.missing", $"This build's signing certificate isn't listed for {app}",
-                        $"Add {cert} in Dashboard → Apps & stores. Debug, release and Play App Signing keys each have their own fingerprint."));
+                        $"Add {cert} in step 2 of your developer page or Settings › Your app and website. Debug, release and Play App Signing keys each have their own fingerprint."));
             return found;
         }
 
