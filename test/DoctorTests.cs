@@ -47,7 +47,7 @@ namespace Strait.Tests
         [InlineData("st_test_x")]
         public void KeySecret(string k) => Assert.Equal(
             F("key.secret", "error", "This is a secret key, not the publishable key",
-                "Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in your developer page › Keys: it has been inside your app."),
+                "Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in Developer › Keys (sign in to Strait): it has been inside your app."),
             Key(k));
 
         [Theory]

@@ -79,7 +79,7 @@ namespace Strait
             if (key.StartsWith("st_pub_", StringComparison.Ordinal)) out_.Add(Ok("key.ok", "Publishable key is set"));
             else if (key.StartsWith("st_live_", StringComparison.Ordinal) || key.StartsWith("st_test_", StringComparison.Ordinal))
                 out_.Add(Err("key.secret", "This is a secret key, not the publishable key",
-                    "Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in your developer page › Keys: it has been inside your app."));
+                    "Use the publishable key (st_pub_…) from step 1 of your developer page, and revoke this secret key in Developer › Keys (sign in to Strait): it has been inside your app."));
             else out_.Add(Err("key.invalid", "Not a publishable key", "Copy the publishable key (st_pub_…) from step 1 of your developer page."));
 
             var host = Host(endpoint);
