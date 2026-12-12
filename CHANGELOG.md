@@ -14,6 +14,8 @@
   README: "Confirm the screen a link opened".
   The note waits behind its open when that open is still queued offline: it is not sent now, and a flush sends
   it only after its open has left the queue (R1, shared-spec e14092e).
+  It also waits while its open is still being sent: it goes right after the engine answers the open (2xx or 4xx),
+  or is queued behind it if that send fails (R1 second pass, shared-spec b9ba8a2).
 
 ## 0.9.8 (10 Dec 2026)
 

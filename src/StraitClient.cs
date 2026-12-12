@@ -263,6 +263,8 @@ namespace Strait
         private UserIdFieldResult? _userId;
         /// <summary>B29: the last link open reported (direct, or the install's matched deferred open). In memory only (guarded by _gate); a screen note clears it.</summary>
         private LinkOpenMark? _lastLinkOpen;
+        /// <summary>B29 (ADR 0013): opens whose send waits for the engine's answer, by openId (guarded by _gate).</summary>
+        private readonly Dictionary<string, Task> _openSends = new Dictionary<string, Task>();
 
         public StraitClient(StraitConfig config)
         {
@@ -590,11 +592,21 @@ namespace Strait
             catch { /* never throws */ }
         }
 
-        /// <summary>Never ahead of its open: while the open waits in the queue (offline), the note waits behind it. Never throws.</summary>
+        /// <summary>
+        /// Never ahead of its open: while the open's send is in flight the note waits for its answer, and while the
+        /// open waits in the queue (offline) the note waits behind it. Never throws.
+        /// </summary>
         private async Task ReportScreen(Dictionary<string, object?> note, string openId)
         {
             try
             {
+                while (true)
+                {
+                    Task? sending;
+                    lock (_gate) _openSends.TryGetValue(openId, out sending);
+                    if (sending == null) break;
+                    await sending;
+                }
                 var behind = await Serial(async () =>
                 {
                     var q = await ReadQueue();
@@ -602,9 +614,21 @@ namespace Strait
                     if (await IsEnabled()) { q.Add(note); await WriteQueue(Prune(q)); }
                     return true;
                 });
-                if (!behind) await Report(note);
+                if (!behind && await IsEnabled()) await Report(note);
             }
             catch { /* never throw */ }
+        }
+
+        /// <summary>B29: marks an open's send as in flight; call the result once it is answered (and queued if it failed).</summary>
+        private Action OpenSending(string id)
+        {
+            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_gate) _openSends[id] = done.Task;
+            return () =>
+            {
+                lock (_gate) if (_openSends.TryGetValue(id, out var t) && t == done.Task) _openSends.Remove(id);
+                done.TrySetResult(true);
+            };
         }
 
         /// <summary>Known to be off right now (no storage read; for synchronous checks such as the clipboard skip).</summary>
@@ -779,6 +803,7 @@ namespace Strait
                     var reportedUrl = StraitCore.ReportUrl(raw);
                     var report = NewReport(id, "direct", LinkRoutes.AppLink, appState, platform, reportedUrl, null, false, firstLaunch, t0);
                     lock (_gate) _lastLinkOpen = new LinkOpenMark(id, t0);
+                    var answered = OpenSending(id);
                     try
                     {
                         var res = await Call("POST", "/v1/resolve", new List<KeyValuePair<string, object?>>
@@ -819,6 +844,7 @@ namespace Strait
                             _ = Enqueue(report);
                         }
                     }
+                    finally { answered(); }
                 }
                 else
                 {
@@ -1170,6 +1196,8 @@ namespace Strait
         private async Task<int?> Report(Dictionary<string, object?> report)
         {
             int? status = null;
+            var answered = !IsEvent(report) && !IsScreen(report) && report.TryGetValue("openId", out var oid) && oid is string id
+                ? OpenSending(id) : null;
             try
             {
                 status = await SendReport(report);
@@ -1177,6 +1205,7 @@ namespace Strait
                 else _ = Flush(); // the network works: send anything saved earlier
             }
             catch { /* never throw */ }
+            finally { answered?.Invoke(); }
             return status;
         }
 

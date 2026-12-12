@@ -65,6 +65,8 @@ namespace Strait.Tests
             public readonly List<(string Path, JsonElement Body)> Calls = new List<(string, JsonElement)>();
             /// <summary>When set, picks the reply from the request body (before the route table).</summary>
             public Func<string, JsonElement, Reply?>? Pick;
+            /// <summary>While set, the answer to an open (/v1/resolve, or /v1/open that is not a note) waits for it.</summary>
+            public TaskCompletionSource<bool>? Hold;
 
             public List<JsonElement> Screens()
             {
@@ -77,14 +79,17 @@ namespace Strait.Tests
                 return (status, body);
             }
 
-            public Task<(int Status, string Body, string? RetryAfter)> SendWithRetryAfterAsync(string method, string url, string? jsonBody)
+            public async Task<(int Status, string Body, string? RetryAfter)> SendWithRetryAfterAsync(string method, string url, string? jsonBody)
             {
                 var path = new Uri(url).AbsolutePath;
                 var json = JsonDocument.Parse(jsonBody ?? "{}").RootElement.Clone();
                 lock (Calls) Calls.Add((path, json));
+                var hold = Hold;
+                if (hold != null && (path == "/v1/resolve" || (path == "/v1/open" && !(json.TryGetProperty("kind", out var k) && k.GetString() == "screen"))))
+                    await hold.Task;
                 var r = Pick?.Invoke(path, json) ?? (Routes.TryGetValue(path, out var reply) ? reply : new Reply { Status = 404 });
                 if (r.Offline) throw new HttpRequestException("Network request failed");
-                return Task.FromResult<(int, string, string?)>((r.Status, r.Body, null));
+                return (r.Status, r.Body, null);
             }
         }
 
@@ -329,6 +334,66 @@ namespace Strait.Tests
             await Settle();
             Assert.Single(h.Engine.Screens());
             Assert.Empty(await h.Queue());
+        }
+
+        // R1 second pass (ADR 0013 "In flight counts as pending"): the open is pending until the engine answers it.
+        private static async Task<Harness> NoteWhileOpenInFlight(int status)
+        {
+            var h = Make();
+            h.Engine.Hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await h.Strait.Start(Direct);
+            await Settle();
+            h.Strait.ScreenShown("ProductScreen");
+            await Settle();
+            Assert.Empty(h.Engine.Screens()); // no kind:screen request while its open is in flight
+            h.Engine.Routes["/v1/open"] = new Reply { Status = status, Body = "{}" };
+            h.Engine.Hold.SetResult(true);
+            await Settle();
+            return h;
+        }
+
+        [Fact]
+        public async Task OpenInFlightThen2xxTheNoteGoesRightAfterIt()
+        {
+            var h = await NoteWhileOpenInFlight(202);
+            var id = h.Events[0].Id;
+            List<JsonElement> sent;
+            lock (h.Engine.Calls) sent = h.Engine.Calls.Where(c => c.Path == "/v1/open").Select(c => c.Body).ToList();
+            Assert.Equal(new (string?, string?)[] { (id, "direct"), (id, "screen") }, OpenIdKind(sent));
+            Assert.Empty(await h.Queue());
+        }
+
+        [Fact]
+        public async Task OpenInFlightThen5xxTheNoteIsQueuedBehindTheOpen()
+        {
+            var h = await NoteWhileOpenInFlight(503);
+            Assert.Empty(h.Engine.Screens());
+            Assert.Equal(new[] { "direct", "screen" }, (await h.Queue()).Select(e => e.GetProperty("kind").GetString()).ToArray());
+        }
+
+        [Fact]
+        public async Task OpenInFlightThen4xxTheNoteMayGo()
+        {
+            var h = await NoteWhileOpenInFlight(400);
+            Assert.Single(h.Engine.Screens());
+        }
+
+        [Fact]
+        public async Task ShortLinkANoteMadeWhileTheResolveIsOutWaitsForItsAnswer()
+        {
+            var h = Make();
+            await h.Strait.Start(null);
+            await Settle();
+            h.Engine.Hold = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var handled = h.Strait.HandleUrl("https://acme.strait.link/sale");
+            await Settle();
+            h.Strait.ScreenShown("Sale");
+            await Settle();
+            Assert.Empty(h.Engine.Screens());
+            h.Engine.Hold.SetResult(true);
+            await handled;
+            await Settle();
+            Assert.Single(h.Engine.Screens());
         }
 
         [Fact]
