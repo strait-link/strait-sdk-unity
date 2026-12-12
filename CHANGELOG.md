@@ -12,6 +12,8 @@
   Names: 1 to 64 of letters, digits and `_ . : / -`; anything else sends nothing. Nothing while switched off or
   waiting for consent. Engines without it answer 400, which ends the note. Conformance vectors v18 (`screenNote`).
   README: "Confirm the screen a link opened".
+  The note waits behind its open when that open is still queued offline: it is not sent now, and a flush sends
+  it only after its open has left the queue (R1, shared-spec e14092e).
 
 ## 0.9.8 (10 Dec 2026)
 

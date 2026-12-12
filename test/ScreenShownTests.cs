@@ -63,6 +63,8 @@ namespace Strait.Tests
                 ["/v1/open"] = new Reply { Status = 202, Body = "{\"ok\":true}" },
             };
             public readonly List<(string Path, JsonElement Body)> Calls = new List<(string, JsonElement)>();
+            /// <summary>When set, picks the reply from the request body (before the route table).</summary>
+            public Func<string, JsonElement, Reply?>? Pick;
 
             public List<JsonElement> Screens()
             {
@@ -78,8 +80,9 @@ namespace Strait.Tests
             public Task<(int Status, string Body, string? RetryAfter)> SendWithRetryAfterAsync(string method, string url, string? jsonBody)
             {
                 var path = new Uri(url).AbsolutePath;
-                lock (Calls) Calls.Add((path, JsonDocument.Parse(jsonBody ?? "{}").RootElement.Clone()));
-                var r = Routes.TryGetValue(path, out var reply) ? reply : new Reply { Status = 404 };
+                var json = JsonDocument.Parse(jsonBody ?? "{}").RootElement.Clone();
+                lock (Calls) Calls.Add((path, json));
+                var r = Pick?.Invoke(path, json) ?? (Routes.TryGetValue(path, out var reply) ? reply : new Reply { Status = 404 });
                 if (r.Offline) throw new HttpRequestException("Network request failed");
                 return Task.FromResult<(int, string, string?)>((r.Status, r.Body, null));
             }
@@ -245,6 +248,87 @@ namespace Strait.Tests
             await Settle();
             Assert.Single(old.Engine.Screens());
             Assert.DoesNotContain(await old.Queue(), e => e.GetProperty("kind").GetString() == "screen");
+        }
+
+        // R1 (ADR 0013 "Never ahead of its open"): the engine drops a note whose open it has not stored.
+
+        private static (string?, string?)[] OpenIdKind(IEnumerable<JsonElement> es) =>
+            es.Select(e => (e.GetProperty("openId").GetString(), e.GetProperty("kind").GetString())).ToArray();
+
+        [Fact]
+        public async Task OpenQueuedOfflineTheNoteIsNotSentItWaitsBehindTheOpen()
+        {
+            var h = Make();
+            h.Engine.Routes["/v1/open"] = new Reply { Offline = true };
+            await h.Strait.Start(Direct);
+            await Settle();
+            h.Strait.ScreenShown("ProductScreen");
+            await Settle();
+            Assert.Empty(h.Engine.Screens()); // no kind:screen request while its open is queued
+            var id = h.Events[0].Id;
+            Assert.Equal(new (string?, string?)[] { (id, "direct"), (id, "screen") }, OpenIdKind(await h.Queue()));
+        }
+
+        [Fact]
+        public async Task FlushWithTheEngineBackSendsTheOpenThenTheNote()
+        {
+            var h = Make();
+            h.Engine.Routes["/v1/open"] = new Reply { Offline = true };
+            await h.Strait.Start(Direct);
+            await Settle();
+            h.Strait.ScreenShown("ProductScreen");
+            await Settle();
+            h.Engine.Routes["/v1/open"] = new Reply { Status = 202, Body = "{\"ok\":true}" };
+            int from;
+            lock (h.Engine.Calls) from = h.Engine.Calls.Count;
+            await h.Strait.FlushOpenReports();
+            var id = h.Events[0].Id;
+            List<JsonElement> sent;
+            lock (h.Engine.Calls) sent = h.Engine.Calls.Skip(from).Where(c => c.Path == "/v1/open").Select(c => c.Body).ToList();
+            Assert.Equal(new (string?, string?)[] { (id, "direct"), (id, "screen") }, OpenIdKind(sent));
+            Assert.Empty(await h.Queue());
+        }
+
+        [Fact]
+        public async Task FlushWhereTheOpenFailsAgainKeepsTheNoteUnsent()
+        {
+            var h = Make();
+            h.Engine.Routes["/v1/open"] = new Reply { Offline = true };
+            await h.Strait.Start(Direct);
+            await Settle();
+            h.Strait.ScreenShown("ProductScreen");
+            await Settle();
+            // The open gets a 503 again; the note alone would get a 202.
+            h.Engine.Pick = (path, body) => path != "/v1/open" ? null
+                : body.GetProperty("kind").GetString() == "screen" ? new Reply { Status = 202, Body = "{}" } : new Reply { Status = 503 };
+            await h.Strait.FlushOpenReports();
+            Assert.Empty(h.Engine.Screens());
+            Assert.Equal(new[] { "direct", "screen" }, (await h.Queue()).Select(e => e.GetProperty("kind").GetString()).ToArray());
+        }
+
+        [Fact]
+        public async Task ANoteQueuedAheadOfItsOpenIsStillHeldBack()
+        {
+            var h = Make();
+            await h.Storage.SetItemAsync(StraitClient.QueueKey,
+                "[{\"type\":\"screen\",\"openId\":\"o-1\",\"kind\":\"screen\",\"screen\":\"S\",\"platform\":\"android\",\"at\":" + T + "}," +
+                "{\"openId\":\"o-1\",\"kind\":\"direct\",\"route\":\"app_link\",\"appState\":\"cold\",\"platform\":\"android\",\"matched\":true,\"firstLaunch\":false,\"at\":" + T + "}]");
+            h.Engine.Routes["/v1/open"] = new Reply { Status = 503 };
+            await h.Strait.FlushOpenReports();
+            Assert.Empty(h.Engine.Screens());
+            Assert.Equal(2, (await h.Queue()).Count);
+        }
+
+        [Fact]
+        public async Task OpenSentFineTheNoteIsSentAtOnce()
+        {
+            var h = Make();
+            await h.Strait.Start(Direct);
+            await Settle();
+            h.Strait.ScreenShown("ProductScreen");
+            await Settle();
+            Assert.Single(h.Engine.Screens());
+            Assert.Empty(await h.Queue());
         }
 
         [Fact]

@@ -581,13 +581,30 @@ namespace Strait
                     if (note != null) _lastLinkOpen = null; // one note per open
                 }
                 if (note == null) return;
-                _ = Report(new Dictionary<string, object?>
+                _ = ReportScreen(new Dictionary<string, object?>
                 {
                     ["type"] = "screen", ["openId"] = note.OpenId, ["kind"] = "screen", ["screen"] = note.Screen,
                     ["platform"] = _config.Platform, ["at"] = now, ["sdkVersion"] = WireSdkVersion,
-                });
+                }, note.OpenId);
             }
             catch { /* never throws */ }
+        }
+
+        /// <summary>Never ahead of its open: while the open waits in the queue (offline), the note waits behind it. Never throws.</summary>
+        private async Task ReportScreen(Dictionary<string, object?> note, string openId)
+        {
+            try
+            {
+                var behind = await Serial(async () =>
+                {
+                    var q = await ReadQueue();
+                    if (!HoldsOpen(q, openId)) return false;
+                    if (await IsEnabled()) { q.Add(note); await WriteQueue(Prune(q)); }
+                    return true;
+                });
+                if (!behind) await Report(note);
+            }
+            catch { /* never throw */ }
         }
 
         /// <summary>Known to be off right now (no storage read; for synchronous checks such as the clipboard skip).</summary>
@@ -1102,6 +1119,14 @@ namespace Strait
         private static bool IsEvent(Dictionary<string, object?> r) => r.TryGetValue("type", out var t) && t as string == "event";
         private static bool IsScreen(Dictionary<string, object?> r) => r.TryGetValue("type", out var t) && t as string == "screen";
 
+        /// <summary>B29: the queue still holds the open (any entry but a screen note) with this openId.</summary>
+        private static bool HoldsOpen(List<Dictionary<string, object?>> q, object? openId)
+        {
+            foreach (var r in q)
+                if (!IsScreen(r) && r.TryGetValue("openId", out var id) && id is string s && s == openId as string) return true;
+            return false;
+        }
+
         /// <summary>
         /// POST /v1/open (or /v1/event for a saved event, B13a); the HTTP status, or null when there was no answer.
         /// A 429/5xx starts or extends the queue's backoff hold (C1); any other answer ends it.
@@ -1179,10 +1204,15 @@ namespace Strait
                     lock (_gate) if (Now() < _holdUntil) return true; // C1: the server asked us to wait
                     var keep = new List<Dictionary<string, object?>>();
                     bool stop = false;
-                    foreach (var rep in Prune(await ReadQueue()))
+                    var queue = Prune(await ReadQueue());
+                    for (int i = 0; i < queue.Count; i++)
                     {
+                        var rep = queue[i];
                         // Once one gets no answer, a 429 or a 5xx, keep the rest for later.
-                        if (stop) { keep.Add(rep); continue; }
+                        // B29: a screen note waits while its open is still queued.
+                        if (stop || (IsScreen(rep) && rep.TryGetValue("openId", out var oid)
+                                && (HoldsOpen(keep, oid) || HoldsOpen(queue.GetRange(i + 1, queue.Count - i - 1), oid))))
+                        { keep.Add(rep); continue; }
                         stop = StraitCore.ShouldRetryReport(await SendReport(rep));
                         if (stop) keep.Add(rep);
                     }
