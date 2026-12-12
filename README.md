@@ -602,6 +602,7 @@ Links that carry their own destination still open your screens. A Strait short l
 
 ### Ask first (DPDP / GDPR)
 
+While waiting for consent the SDK behaves exactly as when it is off.
 To send nothing before the person has answered, set `WaitForConsent = true`. Until you store an answer, Strait
 behaves as if `SetEnabled(false)` had been called: no engine call, nothing queued, no tap id kept, and
 `IsEnabled()` is false (storage that can't be read also counts as off). The first-launch (deferred) check waits

@@ -49,6 +49,7 @@ No engine, wire or vector change. Open PR #9 (B6a install time + B13a event queu
 it is rebased: its queued events go through `Enqueue`/`Flush`/`Call`, which are gated.
 
 ## Amendment 12 Dec 2026: waitForConsent
+While waiting for consent the SDK behaves exactly as when it is off.
 Ledger row GAP-9 (DPDP / GDPR): a game that must ask before anything is sent had to call `SetEnabled(false)`
 before `Start` on every first launch, and that stored a "no" the person never gave. Same design in every Strait
 SDK (web, React Native, Capacitor, Android, Flutter, Swift, Unity).
