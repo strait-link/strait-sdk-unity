@@ -75,6 +75,22 @@ namespace Strait
         public bool UserIdHashed { get; }
     }
 
+    /// <summary>B29: the last link open the client reported, kept in memory only.</summary>
+    internal sealed class LinkOpenMark
+    {
+        public LinkOpenMark(string openId, long at) { OpenId = openId; At = at; }
+        public string OpenId { get; }
+        public long At { get; }
+    }
+
+    /// <summary>B29: what a <c>ScreenShown</c> call sends.</summary>
+    internal sealed class ScreenNoteResult
+    {
+        public ScreenNoteResult(string openId, string screen) { OpenId = openId; Screen = screen; }
+        public string OpenId { get; }
+        public string Screen { get; }
+    }
+
     /// <summary>
     /// Result of <see cref="StraitCore.ClassifyUrl"/>. When <see cref="NeedsResolve"/> is true the
     /// URL is a Strait short link (ask /v1/resolve) and Url/Path/Params/ClickId are null.
@@ -418,6 +434,23 @@ namespace Strait
             var recent = new List<T>();
             foreach (var r in queue) if (now - at(r) <= OpenQueueMaxAgeMs) recent.Add(r);
             return recent.Count > OpenQueueMax ? recent.GetRange(recent.Count - OpenQueueMax, OpenQueueMax) : recent;
+        }
+
+        /// <summary>B29: how long after a link open the game can confirm the screen it opened.</summary>
+        public const long ScreenWindowMs = 30_000;
+
+        /// <summary>
+        /// The screen note for the last link open (contract B29), or null: <paramref name="name"/> is 1-64 of
+        /// <c>A-Z a-z 0-9 _ . : / -</c> exactly (no trimming), <paramref name="last"/> has a non-empty openId, and
+        /// <paramref name="now"/> is 0 to <see cref="ScreenWindowMs"/> after it.
+        /// </summary>
+        internal static ScreenNoteResult? ScreenNote(string? name, LinkOpenMark? last, long now)
+        {
+            if (name == null || name.Length < 1 || name.Length > 64 || last == null || string.IsNullOrEmpty(last.OpenId)) return null;
+            foreach (var ch in name)
+                if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || "_.:/-".IndexOf(ch) >= 0)) return null;
+            long age = now - last.At;
+            return age >= 0 && age <= ScreenWindowMs ? new ScreenNoteResult(last.OpenId, name) : null;
         }
 
         /// <summary>Conversion events carry the tap id of the most recent attributed link open for this long (7 days, contract B15).</summary>

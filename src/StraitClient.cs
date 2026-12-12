@@ -261,6 +261,10 @@ namespace Strait
         private int _deferredDue;
         /// <summary>B27: <see cref="SetUserId"/>'s value, in memory only (guarded by _gate), already hashed when it was an email or phone.</summary>
         private UserIdFieldResult? _userId;
+        /// <summary>B29: the last link open reported (direct, or the install's matched deferred open). In memory only (guarded by _gate); a screen note clears it.</summary>
+        private LinkOpenMark? _lastLinkOpen;
+        /// <summary>B29 (ADR 0013): opens whose send waits for the engine's answer, by openId (guarded by _gate).</summary>
+        private readonly Dictionary<string, Task> _openSends = new Dictionary<string, Task>();
 
         public StraitClient(StraitConfig config)
         {
@@ -503,7 +507,7 @@ namespace Strait
             lock (_gate)
             {
                 _enabled = enabled;
-                if (!enabled) _userId = null;
+                if (!enabled) { _userId = null; _lastLinkOpen = null; }
             }
             try { await _storage.SetItemAsync(EnabledKey, enabled ? "1" : "0"); }
             catch { /* best effort: this launch still honours it */ }
@@ -558,6 +562,73 @@ namespace Strait
                 lock (_gate) if (ReferenceEquals(_userId, field)) _userId = null;
             }
             catch { /* IsEnabled never throws */ }
+        }
+
+        /// <summary>
+        /// Contract B29: call it on the screen your router opened for a link, within 30 s of the open, e.g.
+        /// <c>Strait.ScreenShown("ProductScreen")</c>. One note per link open (the first call wins); a name is 1-64 of
+        /// letters, digits and <c>_ . : / -</c>, anything else sends nothing. Nothing while switched off or waiting for
+        /// consent. Offline or busy, it is saved and retried like an open report. Never throws.
+        /// </summary>
+        public void ScreenShown(string name)
+        {
+            try
+            {
+                long now = Now();
+                ScreenNoteResult? note;
+                lock (_gate)
+                {
+                    if (_enabled != true) return; // off, waiting for consent, or not started (no link open yet)
+                    note = StraitCore.ScreenNote(name, _lastLinkOpen, now);
+                    if (note != null) _lastLinkOpen = null; // one note per open
+                }
+                if (note == null) return;
+                _ = ReportScreen(new Dictionary<string, object?>
+                {
+                    ["type"] = "screen", ["openId"] = note.OpenId, ["kind"] = "screen", ["screen"] = note.Screen,
+                    ["platform"] = _config.Platform, ["at"] = now, ["sdkVersion"] = WireSdkVersion,
+                }, note.OpenId);
+            }
+            catch { /* never throws */ }
+        }
+
+        /// <summary>
+        /// Never ahead of its open: while the open's send is in flight the note waits for its answer, and while the
+        /// open waits in the queue (offline) the note waits behind it. Never throws.
+        /// </summary>
+        private async Task ReportScreen(Dictionary<string, object?> note, string openId)
+        {
+            try
+            {
+                while (true)
+                {
+                    Task? sending;
+                    lock (_gate) _openSends.TryGetValue(openId, out sending);
+                    if (sending == null) break;
+                    await sending;
+                }
+                var behind = await Serial(async () =>
+                {
+                    var q = await ReadQueue();
+                    if (!HoldsOpen(q, openId)) return false;
+                    if (await IsEnabled()) { q.Add(note); await WriteQueue(Prune(q)); }
+                    return true;
+                });
+                if (!behind && await IsEnabled()) await Report(note);
+            }
+            catch { /* never throw */ }
+        }
+
+        /// <summary>B29: marks an open's send as in flight; call the result once it is answered (and queued if it failed).</summary>
+        private Action OpenSending(string id)
+        {
+            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_gate) _openSends[id] = done.Task;
+            return () =>
+            {
+                lock (_gate) if (_openSends.TryGetValue(id, out var t) && t == done.Task) _openSends.Remove(id);
+                done.TrySetResult(true);
+            };
         }
 
         /// <summary>Known to be off right now (no storage read; for synchronous checks such as the clipboard skip).</summary>
@@ -731,6 +802,8 @@ namespace Strait
                     // B18: only host + path (+ utm_source) leave the device or reach storage.
                     var reportedUrl = StraitCore.ReportUrl(raw);
                     var report = NewReport(id, "direct", LinkRoutes.AppLink, appState, platform, reportedUrl, null, false, firstLaunch, t0);
+                    lock (_gate) _lastLinkOpen = new LinkOpenMark(id, t0);
+                    var answered = OpenSending(id);
                     try
                     {
                         var res = await Call("POST", "/v1/resolve", new List<KeyValuePair<string, object?>>
@@ -771,11 +844,13 @@ namespace Strait
                             _ = Enqueue(report);
                         }
                     }
+                    finally { answered(); }
                 }
                 else
                 {
                     if (on && c.ClickId != null) NoteTap(c.ClickId, t0);
                     // Navigation never waits for the report.
+                    if (on) lock (_gate) _lastLinkOpen = new LinkOpenMark(id, t0);
                     if (on) _ = Report(NewReport(id, "direct", c.Route, appState, platform, StraitCore.ReportUrl(c.Url), c.ClickId, true, firstLaunch, t0));
                     ev.Route = c.Route;
                     ev.Matched = true;
@@ -950,6 +1025,7 @@ namespace Strait
             // not delivered: it would pull the app off that link's screen to a stale pre-install
             // destination. The engine has still counted (and attributed) the install.
             if (Quiet()) return ev;
+            if (record && ev.Matched) lock (_gate) _lastLinkOpen = new LinkOpenMark(id, t0); // B29: the install's own link open
             return Emit(ev);
         }
 
@@ -1067,6 +1143,15 @@ namespace Strait
             });
 
         private static bool IsEvent(Dictionary<string, object?> r) => r.TryGetValue("type", out var t) && t as string == "event";
+        private static bool IsScreen(Dictionary<string, object?> r) => r.TryGetValue("type", out var t) && t as string == "screen";
+
+        /// <summary>B29: the queue still holds the open (any entry but a screen note) with this openId.</summary>
+        private static bool HoldsOpen(List<Dictionary<string, object?>> q, object? openId)
+        {
+            foreach (var r in q)
+                if (!IsScreen(r) && r.TryGetValue("openId", out var id) && id is string s && s == openId as string) return true;
+            return false;
+        }
 
         /// <summary>
         /// POST /v1/open (or /v1/event for a saved event, B13a); the HTTP status, or null when there was no answer.
@@ -1082,6 +1167,12 @@ namespace Strait
                 {
                     foreach (var kv in report) if (kv.Key != "publishableKey" && kv.Key != "type" && kv.Key != "at") body.Add(kv);
                     res = await Call("POST", "/v1/event", body);
+                }
+                else if (IsScreen(report))
+                {
+                    // B29: nothing but the note, no device class.
+                    foreach (var kv in report) if (kv.Key != "publishableKey" && kv.Key != "type") body.Add(kv);
+                    res = await Call("POST", "/v1/open", body);
                 }
                 else
                 {
@@ -1105,6 +1196,8 @@ namespace Strait
         private async Task<int?> Report(Dictionary<string, object?> report)
         {
             int? status = null;
+            var answered = !IsEvent(report) && !IsScreen(report) && report.TryGetValue("openId", out var oid) && oid is string id
+                ? OpenSending(id) : null;
             try
             {
                 status = await SendReport(report);
@@ -1112,6 +1205,7 @@ namespace Strait
                 else _ = Flush(); // the network works: send anything saved earlier
             }
             catch { /* never throw */ }
+            finally { answered?.Invoke(); }
             return status;
         }
 
@@ -1139,10 +1233,15 @@ namespace Strait
                     lock (_gate) if (Now() < _holdUntil) return true; // C1: the server asked us to wait
                     var keep = new List<Dictionary<string, object?>>();
                     bool stop = false;
-                    foreach (var rep in Prune(await ReadQueue()))
+                    var queue = Prune(await ReadQueue());
+                    for (int i = 0; i < queue.Count; i++)
                     {
+                        var rep = queue[i];
                         // Once one gets no answer, a 429 or a 5xx, keep the rest for later.
-                        if (stop) { keep.Add(rep); continue; }
+                        // B29: a screen note waits while its open is still queued.
+                        if (stop || (IsScreen(rep) && rep.TryGetValue("openId", out var oid)
+                                && (HoldsOpen(keep, oid) || HoldsOpen(queue.GetRange(i + 1, queue.Count - i - 1), oid))))
+                        { keep.Add(rep); continue; }
                         stop = StraitCore.ShouldRetryReport(await SendReport(rep));
                         if (stop) keep.Add(rep);
                     }

@@ -6,6 +6,16 @@
   engine call, nothing queued, no tap id, `IsEnabled()` false; unreadable storage counts as off too) until the game
   stores the person's answer with `SetEnabled(true)` or `SetEnabled(false)`. A stored answer always wins;
   `SetEnabled(true)` runs the first-launch check that waited. Default `false`: unchanged. README: "Ask first (DPDP / GDPR)".
+- `StraitClient.ScreenShown(name)` (contract B29, shared-spec ADR 0013): call it on the screen your router opened for
+  a link, within 30 s of the open. The SDK sends one note per link open (`POST /v1/open {kind: "screen", screen,
+  openId}` of the last direct or matched deferred open, kept in memory only), saved and retried like an open report.
+  Names: 1 to 64 of letters, digits and `_ . : / -`; anything else sends nothing. Nothing while switched off or
+  waiting for consent. Engines without it answer 400, which ends the note. Conformance vectors v18 (`screenNote`).
+  README: "Confirm the screen a link opened".
+  The note waits behind its open when that open is still queued offline: it is not sent now, and a flush sends
+  it only after its open has left the queue (R1, shared-spec e14092e).
+  It also waits while its open is still being sent: it goes right after the engine answers the open (2xx or 4xx),
+  or is queued behind it if that send fails (R1 second pass, shared-spec b9ba8a2).
 
 ## 0.9.8 (10 Dec 2026)
 
