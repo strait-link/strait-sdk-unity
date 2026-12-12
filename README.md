@@ -600,6 +600,32 @@ public sealed class UnityWebRequestTransport : IStraitRetryAfterTransport
 If your game asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), call `await Client.SetEnabled(false)` until the person agrees: Strait then sends no open reports or events, does no install matching, and deletes reports waiting on the device. The choice is kept across launches in your `Storage` (use `PlayerPrefsStore`, not the in-memory default); `SetEnabled(true)` turns it back on (default: on) and `IsEnabled()` reads it. Call it before `Start` on a first launch so the deferred check waits for the answer; `SetEnabled(true)` then runs it.
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `Matched = false, Reason = "disabled"`. Whether you need consent, and for what, is a question for your own legal advice.
 
+### Ask first (DPDP / GDPR)
+
+To send nothing before the person has answered, set `WaitForConsent = true`. Until you store an answer, Strait
+behaves as if `SetEnabled(false)` had been called: no engine call, nothing queued, no tap id kept, and
+`IsEnabled()` is false (storage that can't be read also counts as off). The first-launch (deferred) check waits
+too, and runs as soon as the person agrees.
+
+```csharp
+Client = new StraitClient(new StraitConfig
+{
+    PublishableKey = "st_pub_live_…",
+    Endpoint = "https://acme.strait.link",
+    Storage = new PlayerPrefsStore(),
+    WaitForConsent = true,
+});
+await Client.Start(Application.absoluteURL);
+
+// Your consent screen:
+public async void OnAgree() => await Client.SetEnabled(true);   // stored; the first-launch check runs now
+public async void OnRefuse() => await Client.SetEnabled(false); // stored; Strait stays off
+```
+
+A stored answer always wins over the option (`SetEnabled(true)` = on, `SetEnabled(false)` = off, kept across
+launches in your `Storage`), so ask once. Without the option (default `false`) nothing changes: no answer stored
+means on.
+
 ## API summary
 
 - `StraitCore`: `BrowserScreenWidth`, `PortraitScreenWidth`, `DeviceClassForSize`, `DeviceClassForModel`, `SplitUrl`, `ParseStraitLink`, `ParseStraitClick`, `TakeClickId`,

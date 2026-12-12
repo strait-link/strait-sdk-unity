@@ -48,7 +48,8 @@ namespace Strait.Tests
 
         private static Engine Replying(Func<string, (int, string)> reply) => new Engine(p => Task.FromResult(reply(p)));
 
-        private static StraitClient Make(Engine engine, IKeyValueStore storage, List<LinkEvent>? events = null, string platform = "android")
+        private static StraitClient Make(Engine engine, IKeyValueStore storage, List<LinkEvent>? events = null, string platform = "android",
+            bool waitForConsent = false)
         {
             var s = new StraitClient(new StraitConfig
             {
@@ -60,6 +61,7 @@ namespace Strait.Tests
                 DeviceFields = () => new DeviceFields { ScreenWidth = 411, PixelRatio = 2.625, Language = "en", Timezone = "Asia/Kolkata" },
                 Transport = engine,
                 Clock = () => T,
+                WaitForConsent = waitForConsent,
             });
             if (events != null) s.OnLink += e => { lock (events) events.Add(e); };
             return s;
@@ -317,6 +319,121 @@ namespace Strait.Tests
             Assert.True(await s.IsEnabled());
             Assert.True(await s.TrackEvent("signup"));
             Assert.Equal(new[] { "/v1/event" }, e.Calls);
+        }
+
+        // GAP-9 (docs/adr/0001-opt-out.md, amendment 12 Dec 2026): WaitForConsent = off until an answer is stored.
+
+        /// <summary>The calls a game makes on a first launch: start, a direct link, an event, a flush.</summary>
+        private static async Task<bool> Use(StraitClient s)
+        {
+            await s.Start(null);
+            await s.HandleUrl("acme://product/42");
+            bool sent = await s.TrackEvent("purchase", 5);
+            await s.FlushOpenReports();
+            await Settle();
+            return sent;
+        }
+
+        [Fact]
+        public async Task WaitForConsentPendingSendsNothingKeepsNothingAndReadsOff()
+        {
+            var e = new Engine();
+            var store = new MemoryKeyValueStore();
+            var events = new List<LinkEvent>();
+            var s = Make(e, store, events, waitForConsent: true);
+            Assert.False(await s.IsEnabled());
+            s.SetUserId("u_1");
+            Assert.False(await Use(s));
+            Assert.Null(await s.ReportFingerprint());
+            Assert.Equal("disabled", (await s.CheckDeferred()).Reason);
+            await Settle();
+            Assert.Empty(e.Calls);
+            Assert.Contains(events, x => x.Matched && x.RawUrl == "acme://product/42"); // own links still route
+            Assert.Equal(0, await s.PendingOpenReports());
+            Assert.Equal("", await Get(store, StraitClient.TapKey));
+            Assert.Equal("", await Get(store, StraitClient.DeferredFlag)); // the first-launch check is still due
+            Assert.Null(await store.GetItemAsync(StraitClient.EnabledKey)); // no answer stored for the person
+        }
+
+        [Fact]
+        public async Task WaitForConsentAgreeRunsTheFirstLaunchCheckAndSends()
+        {
+            var e = new Engine();
+            var store = new MemoryKeyValueStore();
+            var s = Make(e, store, waitForConsent: true);
+            await s.Start(null);
+            await Settle();
+            Assert.Empty(e.Calls);
+            await s.SetEnabled(true);
+            await Settle();
+            Assert.Equal("1", await Get(store, StraitClient.EnabledKey));
+            Assert.True(await s.IsEnabled());
+            Assert.Equal(new[] { "/v1/match" }, e.Calls);
+            Assert.Equal("1", await Get(store, StraitClient.DeferredFlag));
+            Assert.True(await s.TrackEvent("purchase"));
+            Assert.Contains("/v1/event", e.Calls);
+        }
+
+        [Fact]
+        public async Task WaitForConsentRefuseStoresOffAndSendsNothing()
+        {
+            var e = new Engine();
+            var store = new MemoryKeyValueStore();
+            var s = Make(e, store, waitForConsent: true);
+            await s.SetEnabled(false);
+            Assert.Equal("0", await Get(store, StraitClient.EnabledKey));
+            Assert.False(await Use(s));
+            Assert.Empty(e.Calls);
+        }
+
+        [Theory]
+        [InlineData("1", true, true)]
+        [InlineData("0", true, false)]
+        [InlineData("0", false, false)]
+        public async Task StoredAnswerWinsOverWaitForConsent(string stored, bool wait, bool on)
+        {
+            var e = new Engine();
+            var store = new MemoryKeyValueStore();
+            await store.SetItemAsync(StraitClient.EnabledKey, stored);
+            var s = Make(e, store, waitForConsent: wait);
+            Assert.Equal(on, await s.IsEnabled());
+            Assert.Equal(on, await Use(s));
+            Assert.Equal(on, e.Calls.Contains("/v1/match"));
+            if (!on) Assert.Empty(e.Calls);
+        }
+
+        [Fact]
+        public async Task WaitForConsentWithUnreadableStorageIsOff()
+        {
+            foreach (var store in new IKeyValueStore[] { new ThrowingStore(), Garbled() })
+            {
+                var e = new Engine();
+                var s = Make(e, store, waitForConsent: true);
+                Assert.False(await s.IsEnabled());
+                Assert.False(await s.TrackEvent("signup"));
+                await s.Start(null);
+                await Settle();
+                Assert.Empty(e.Calls);
+            }
+
+            static IKeyValueStore Garbled()
+            {
+                var m = new MemoryKeyValueStore();
+                m.SetItemAsync(StraitClient.EnabledKey, "garbled").Wait();
+                return m;
+            }
+        }
+
+        [Fact]
+        public async Task WithoutWaitForConsentNothingChanges()
+        {
+            Assert.False(new StraitConfig().WaitForConsent); // default false
+            var e = new Engine();
+            var s = Make(e, new MemoryKeyValueStore()); // no answer stored = on, the first-launch check runs at start
+            Assert.True(await s.IsEnabled());
+            Assert.True(await Use(s));
+            Assert.Equal("/v1/match", e.Calls[0]);
+            Assert.Contains("/v1/event", e.Calls);
         }
 
         private sealed class ThrowingStore : IKeyValueStore

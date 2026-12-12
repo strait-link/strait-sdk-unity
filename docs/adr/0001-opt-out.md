@@ -47,3 +47,23 @@ Abuse / DoS: fewer requests. `/v1/lookup` sends no query string, openId, platfor
 ## Architecture lens
 No engine, wire or vector change. Open PR #9 (B6a install time + B13a event queue) must keep these gates when
 it is rebased: its queued events go through `Enqueue`/`Flush`/`Call`, which are gated.
+
+## Amendment 12 Dec 2026: waitForConsent
+Ledger row GAP-9 (DPDP / GDPR): a game that must ask before anything is sent had to call `SetEnabled(false)`
+before `Start` on every first launch, and that stored a "no" the person never gave. Same design in every Strait
+SDK (web, React Native, Capacitor, Android, Flutter, Swift, Unity).
+- New option `StraitConfig.WaitForConsent` (bool, default false). Options: do nothing (games call
+  `SetEnabled(false)` first: wrong stored answer, easy to forget), a separate consent state (a second switch to
+  keep in step with this one), or this option on top of the existing switch. **Chosen: the option**, no new
+  storage key and no new wire.
+- It changes only the case where `strait.enabled` is absent: the SDK is then off exactly as after
+  `SetEnabled(false)` (no engine call, nothing queued, no tap id, `IsEnabled()` false, the first-launch check left
+  due). With the option, a store that throws, or any stored value other than `"1"`, also reads as off (the safe
+  side). Without it, the rule stays "anything but `"0"` is on, unreadable = on".
+- A stored answer always wins: `"1"` on, `"0"` off. `SetEnabled(true)` stores `"1"` and runs the first-launch
+  check that waited (existing behaviour); `SetEnabled(false)` stores `"0"`. With a store that can't be written,
+  the answer still holds for this launch (the in-memory switch), as before.
+- As when off, a Strait short link the person taps is looked up on `/v1/lookup`, which records nothing (host +
+  path and the publishable key only). Every other engine call is refused in `Call` and at each entry point.
+- Security lens: less data leaves the device before consent; no new input, key or endpoint. Architecture: no
+  engine change; one line in `IsEnabled()`, the single place the switch is read.
