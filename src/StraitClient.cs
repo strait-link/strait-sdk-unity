@@ -261,6 +261,8 @@ namespace Strait
         private int _deferredDue;
         /// <summary>B27: <see cref="SetUserId"/>'s value, in memory only (guarded by _gate), already hashed when it was an email or phone.</summary>
         private UserIdFieldResult? _userId;
+        /// <summary>B29: the last link open reported (direct, or the install's matched deferred open). In memory only (guarded by _gate); a screen note clears it.</summary>
+        private LinkOpenMark? _lastLinkOpen;
 
         public StraitClient(StraitConfig config)
         {
@@ -503,7 +505,7 @@ namespace Strait
             lock (_gate)
             {
                 _enabled = enabled;
-                if (!enabled) _userId = null;
+                if (!enabled) { _userId = null; _lastLinkOpen = null; }
             }
             try { await _storage.SetItemAsync(EnabledKey, enabled ? "1" : "0"); }
             catch { /* best effort: this launch still honours it */ }
@@ -558,6 +560,34 @@ namespace Strait
                 lock (_gate) if (ReferenceEquals(_userId, field)) _userId = null;
             }
             catch { /* IsEnabled never throws */ }
+        }
+
+        /// <summary>
+        /// Contract B29: call it on the screen your router opened for a link, within 30 s of the open, e.g.
+        /// <c>Strait.ScreenShown("ProductScreen")</c>. One note per link open (the first call wins); a name is 1-64 of
+        /// letters, digits and <c>_ . : / -</c>, anything else sends nothing. Nothing while switched off or waiting for
+        /// consent. Offline or busy, it is saved and retried like an open report. Never throws.
+        /// </summary>
+        public void ScreenShown(string name)
+        {
+            try
+            {
+                long now = Now();
+                ScreenNoteResult? note;
+                lock (_gate)
+                {
+                    if (_enabled != true) return; // off, waiting for consent, or not started (no link open yet)
+                    note = StraitCore.ScreenNote(name, _lastLinkOpen, now);
+                    if (note != null) _lastLinkOpen = null; // one note per open
+                }
+                if (note == null) return;
+                _ = Report(new Dictionary<string, object?>
+                {
+                    ["type"] = "screen", ["openId"] = note.OpenId, ["kind"] = "screen", ["screen"] = note.Screen,
+                    ["platform"] = _config.Platform, ["at"] = now, ["sdkVersion"] = WireSdkVersion,
+                });
+            }
+            catch { /* never throws */ }
         }
 
         /// <summary>Known to be off right now (no storage read; for synchronous checks such as the clipboard skip).</summary>
@@ -731,6 +761,7 @@ namespace Strait
                     // B18: only host + path (+ utm_source) leave the device or reach storage.
                     var reportedUrl = StraitCore.ReportUrl(raw);
                     var report = NewReport(id, "direct", LinkRoutes.AppLink, appState, platform, reportedUrl, null, false, firstLaunch, t0);
+                    lock (_gate) _lastLinkOpen = new LinkOpenMark(id, t0);
                     try
                     {
                         var res = await Call("POST", "/v1/resolve", new List<KeyValuePair<string, object?>>
@@ -776,6 +807,7 @@ namespace Strait
                 {
                     if (on && c.ClickId != null) NoteTap(c.ClickId, t0);
                     // Navigation never waits for the report.
+                    if (on) lock (_gate) _lastLinkOpen = new LinkOpenMark(id, t0);
                     if (on) _ = Report(NewReport(id, "direct", c.Route, appState, platform, StraitCore.ReportUrl(c.Url), c.ClickId, true, firstLaunch, t0));
                     ev.Route = c.Route;
                     ev.Matched = true;
@@ -950,6 +982,7 @@ namespace Strait
             // not delivered: it would pull the app off that link's screen to a stale pre-install
             // destination. The engine has still counted (and attributed) the install.
             if (Quiet()) return ev;
+            if (record && ev.Matched) lock (_gate) _lastLinkOpen = new LinkOpenMark(id, t0); // B29: the install's own link open
             return Emit(ev);
         }
 
@@ -1067,6 +1100,7 @@ namespace Strait
             });
 
         private static bool IsEvent(Dictionary<string, object?> r) => r.TryGetValue("type", out var t) && t as string == "event";
+        private static bool IsScreen(Dictionary<string, object?> r) => r.TryGetValue("type", out var t) && t as string == "screen";
 
         /// <summary>
         /// POST /v1/open (or /v1/event for a saved event, B13a); the HTTP status, or null when there was no answer.
@@ -1082,6 +1116,12 @@ namespace Strait
                 {
                     foreach (var kv in report) if (kv.Key != "publishableKey" && kv.Key != "type" && kv.Key != "at") body.Add(kv);
                     res = await Call("POST", "/v1/event", body);
+                }
+                else if (IsScreen(report))
+                {
+                    // B29: nothing but the note, no device class.
+                    foreach (var kv in report) if (kv.Key != "publishableKey" && kv.Key != "type") body.Add(kv);
+                    res = await Call("POST", "/v1/open", body);
                 }
                 else
                 {
