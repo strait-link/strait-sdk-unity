@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `StraitConfig.WaitForConsent` (GAP-9, DPDP / GDPR; ADR 0001 amendment 12 Dec 2026): `true` keeps Strait off (no
+  engine call, nothing queued, no tap id, `IsEnabled()` false; unreadable storage counts as off too) until the game
+  stores the person's answer with `SetEnabled(true)` or `SetEnabled(false)`. A stored answer always wins;
+  `SetEnabled(true)` runs the first-launch check that waited. Default `false`: unchanged. README: "Ask first (DPDP / GDPR)".
+
 ## 0.9.8 (10 Dec 2026)
 
 - `doctor()` fixes point where a developer can act, in the V13 dashboard's words (shared-spec ADR 0002 amendment,

@@ -156,6 +156,13 @@ namespace Strait
         /// Default: none (the flag alone, as before).
         /// </summary>
         public Func<long?>? InstallTime { get; set; }
+        /// <summary>
+        /// Ask first (DPDP / GDPR, ADR 0001 amendment 12 Dec 2026): true = Strait stays off (IsEnabled false, no engine
+        /// call, nothing queued or remembered) until the game stores the person's answer with
+        /// <see cref="StraitClient.SetEnabled"/>; unreadable storage then also counts as off. A stored answer always
+        /// wins. Default false: no answer stored = on, as before.
+        /// </summary>
+        public bool WaitForConsent { get; set; }
     }
 
     /// <summary>One event type for every link case (B9). Wire-identical to the React Native SDK's LinkEvent.</summary>
@@ -219,7 +226,7 @@ namespace Strait
         public const string TapKey = "strait.lastTap";
         /// <summary>Storage key of the install time stored with the flag (contract B6a), decimal Unix ms.</summary>
         public const string InstallTimeKey = "strait.installTime";
-        /// <summary>Storage key of the opt-out switch (<see cref="SetEnabled"/>): "0" = off; absent or unreadable = on.</summary>
+        /// <summary>Storage key of the opt-out switch (<see cref="SetEnabled"/>): "0" = off, "1" = on; absent or unreadable = on (off with <see cref="StraitConfig.WaitForConsent"/>).</summary>
         public const string EnabledKey = "strait.enabled";
 
         private readonly StraitConfig _config;
@@ -559,7 +566,10 @@ namespace Strait
             lock (_gate) return _enabled == false;
         }
 
-        /// <summary>The opt-out switch's current value (see <see cref="SetEnabled"/>). Unreadable storage = on.</summary>
+        /// <summary>
+        /// The opt-out switch's current value (see <see cref="SetEnabled"/>). Unreadable storage = on; with
+        /// <see cref="StraitConfig.WaitForConsent"/>, anything but a stored "1" = off.
+        /// </summary>
         public async Task<bool> IsEnabled()
         {
             bool? known;
@@ -568,7 +578,7 @@ namespace Strait
             string? v;
             try { v = await _storage.GetItemAsync(EnabledKey); }
             catch { v = null; }
-            lock (_gate) return _enabled ??= v != "0";
+            lock (_gate) return _enabled ??= _config.WaitForConsent ? v == "1" : v != "0";
         }
 
         // ------------------------------------------------------------------ fingerprint + events
