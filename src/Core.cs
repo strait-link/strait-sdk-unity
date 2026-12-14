@@ -19,6 +19,8 @@ namespace Strait
         public const string Fingerprint = "fingerprint";
         /// <summary>iPhone clipboard boost: a Strait handoff link claimed exactly (contract B19).</summary>
         public const string Clipboard = "clipboard";
+        /// <summary>The game opened from a push notification that carried the link (<c>StraitClient.HandlePushOpen</c>, B32).</summary>
+        public const string Push = "push";
     }
 
     /// <summary>What the app was doing when a link arrived.</summary>

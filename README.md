@@ -268,6 +268,26 @@ An event that can't be sent (offline, 429 or a server error) is kept with the sa
 after the next report that gets through); `TrackEvent` then returns `false`, and `PendingOpenReports()`
 counts it. The tap id is chosen when you call, not at retry time. Refunds are not supported yet (contract B13a). Revenue you must trust (billing, payouts) belongs on your server with the secret key: the app's publishable key is public, so anyone who can guess an order id could send it first.
 
+### Opens from push notifications (`HandlePushOpen`, contract B32)
+
+Put a Strait link in your push data (for example `strait_link: https://<your-handle>.strait.link/cart?utm_source=push`)
+and, in your push plugin's "notification opened" callback, hand that link to Strait instead of opening it yourself:
+
+```csharp
+// Firebase Cloud Messaging for Unity shown; any push plugin works the same way.
+Firebase.Messaging.FirebaseMessaging.MessageReceived += (_, e) =>
+{
+    if (e.Message.NotificationOpened && e.Message.Data.TryGetValue("strait_link", out var link))
+        _ = StraitLinks.Client.HandlePushOpen(link, launched: !Application.isFocused);
+};
+```
+
+It routes like any link (your `OnLink` subscriber gets it, with `Route == LinkRoutes.Push`), and Strait records the
+open as a push open joined to the link's tap, so push campaigns show up in your dashboard next to every other link,
+and later `TrackEvent` revenue joins that tap. `launched: true` says the tap launched the game (it was closed). Call
+it for the notification's link only, not `HandleUrl` as well, or the open counts twice. Nothing is sent while
+switched off (the link still routes).
+
 ### Your user on events (`SetUserId`)
 
 ```csharp
@@ -605,7 +625,15 @@ public sealed class UnityWebRequestTransport : IStraitRetryAfterTransport
 
 ## User consent / opt-out
 
-If your game asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), call `await Client.SetEnabled(false)` until the person agrees: Strait then sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches in your `Storage` (use `PlayerPrefsStore`, not the in-memory default); `SetEnabled(true)` turns it back on (default: on) and `IsEnabled()` reads it. Call it before `Start` on a first launch so the deferred check waits for the answer; `SetEnabled(true)` then runs it.
+If your game asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), set `WaitForConsent = true` in the `StraitConfig` and call `await Client.SetEnabled(true)` when the player agrees (contract B31):
+
+```csharp
+Client = new StraitClient(new StraitConfig { /* … */ Storage = new PlayerPrefsStore(), WaitForConsent = true });
+await Client.Start(Application.absoluteURL);                  // nothing about the device is sent yet
+ConsentScreen.Answered += agreed => _ = Client.SetEnabled(agreed); // your consent screen; kept across launches
+```
+
+Until the answer, the SDK behaves exactly as switched off (below), and the first-launch install check waits: `SetEnabled(true)` runs it then, so a player who agrees on the first screen still gets the deferred link. The answer is stored, so later launches start with it, and `SetEnabled(false)` records a refusal or a withdrawal. Without `WaitForConsent` the SDK starts on, and you can call `await Client.SetEnabled(false)` yourself; while off Strait sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches in your `Storage` (use `PlayerPrefsStore`, not the in-memory default); `SetEnabled(true)` turns it back on (default: on) and `IsEnabled()` reads it. Call it before `Start` on a first launch so the deferred check waits for the answer; `SetEnabled(true)` then runs it.
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `Matched = false, Reason = "disabled"`. Whether you need consent, and for what, is a question for your own legal advice.
 
 ## Uninstall tracking (off by default)

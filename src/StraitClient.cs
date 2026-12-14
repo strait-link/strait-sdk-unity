@@ -166,6 +166,13 @@ namespace Strait
         /// Default: none (the flag alone, as before).
         /// </summary>
         public Func<long?>? InstallTime { get; set; }
+
+        /// <summary>
+        /// Consent first (contract B31, shared-spec ADR 0015): true = no answer stored yet reads as off, so nothing
+        /// about the device or the player is sent until the game calls <c>SetEnabled(true)</c> after the player agreed
+        /// (DPDP / GDPR). The answer is kept in <see cref="Storage"/>. Default false: on until <c>SetEnabled(false)</c>.
+        /// </summary>
+        public bool WaitForConsent { get; set; }
     }
 
     /// <summary>One event type for every link case (B9). Wire-identical to the React Native SDK's LinkEvent.</summary>
@@ -175,7 +182,7 @@ namespace Strait
         public string Id { get; internal set; } = "";
         /// <summary>"direct" = opened by a link; "deferred" = link tapped before install.</summary>
         public string Kind { get; internal set; } = "";
-        /// <summary>app_link · custom_scheme · install_referrer · fingerprint · clipboard (<see cref="LinkRoutes"/>).</summary>
+        /// <summary>app_link · custom_scheme · install_referrer · fingerprint · clipboard · push (<see cref="LinkRoutes"/>).</summary>
         public string Route { get; internal set; } = "";
         /// <summary>closed · background · foreground (<see cref="LinkAppStates"/>).</summary>
         public string AppState { get; internal set; } = "";
@@ -399,6 +406,19 @@ namespace Strait
         {
             if (_stopped) return null;
             return await HandleUrlInternal(raw, _tracker.Classify(Now()));
+        }
+
+        /// <summary>
+        /// The player tapped a push notification that carries a link (contract B32): call this from your push
+        /// plugin's "notification opened" callback with that link (a Strait short link, or any link your game routes),
+        /// instead of opening it. It routes like any link (<c>OnLink</c>) and Strait records the open with route
+        /// <c>push</c>, joined to the link's tap. <paramref name="launched"/>: the tap launched the game (it was closed).
+        /// Returns null after <see cref="Stop"/>.
+        /// </summary>
+        public async Task<LinkEvent?> HandlePushOpen(string url, bool launched = false)
+        {
+            if (_stopped) return null;
+            return await HandleUrlInternal(url, launched ? LinkAppStates.Closed : _tracker.Classify(Now()), push: true);
         }
 
         /// <summary>
@@ -646,7 +666,10 @@ namespace Strait
             lock (_gate) return _enabled == false;
         }
 
-        /// <summary>The opt-out switch's current value (see <see cref="SetEnabled"/>). Unreadable storage = on.</summary>
+        /// <summary>
+        /// The opt-out switch's current value (see <see cref="SetEnabled"/>). Nothing stored (or unreadable storage) =
+        /// the default: on, or off until consent with <see cref="StraitConfig.WaitForConsent"/> (B31).
+        /// </summary>
         public async Task<bool> IsEnabled()
         {
             bool? known;
@@ -655,7 +678,7 @@ namespace Strait
             string? v;
             try { v = await _storage.GetItemAsync(EnabledKey); }
             catch { v = null; }
-            lock (_gate) return _enabled ??= v != "0";
+            lock (_gate) return _enabled ??= v == null ? !_config.WaitForConsent : v != "0";
         }
 
         // ------------------------------------------------------------------ fingerprint + events
@@ -788,15 +811,17 @@ namespace Strait
             try { return _now(); } catch { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
         }
 
-        private async Task<LinkEvent> HandleUrlInternal(string raw, string appState, bool firstLaunch = false)
+        private async Task<LinkEvent> HandleUrlInternal(string raw, string appState, bool firstLaunch = false, bool push = false)
         {
             _directArrived = true;
+            // B32: an open from a push notification keeps the route "push" wherever the OS route would go.
+            var linkRoute = push ? LinkRoutes.Push : LinkRoutes.AppLink;
             long t0 = Now();
             var id = StraitCore.NewOpenId(t0);
             var platform = _config.Platform;
             bool on = await IsEnabled();
             Announce(new LinkStart { Id = id, Kind = "direct", AppState = appState, RawUrl = raw, At = t0 });
-            var ev = new LinkEvent { Id = id, Kind = "direct", Route = LinkRoutes.AppLink, AppState = appState, RawUrl = raw, At = t0 };
+            var ev = new LinkEvent { Id = id, Kind = "direct", Route = linkRoute, AppState = appState, RawUrl = raw, At = t0 };
             try
             {
                 var c = StraitCore.ClassifyUrl(raw, _linkHosts);
@@ -815,7 +840,7 @@ namespace Strait
                     // recorded it, and anything short of that is retried via /v1/open.
                     // B18: only host + path (+ utm_source) leave the device or reach storage.
                     var reportedUrl = StraitCore.ReportUrl(raw);
-                    var report = NewReport(id, "direct", LinkRoutes.AppLink, appState, platform, reportedUrl, null, false, firstLaunch, t0);
+                    var report = NewReport(id, "direct", linkRoute, appState, platform, reportedUrl, null, false, firstLaunch, t0);
                     try
                     {
                         var res = await Call("POST", "/v1/resolve", new List<KeyValuePair<string, object?>>
@@ -827,6 +852,7 @@ namespace Strait
                             Kv("appState", appState),
                             Kv("firstLaunch", firstLaunch),
                             Kv("at", t0),
+                            Kv("route", push ? LinkRoutes.Push : null), // null = omitted (app_link)
                             Kv("deviceClass", DeviceClassValue()),
                             Kv("sdkVersion", WireSdkVersion),
                         });
@@ -861,8 +887,9 @@ namespace Strait
                 {
                     if (on && c.ClickId != null) NoteTap(c.ClickId, t0, firstLaunch);
                     // Navigation never waits for the report.
-                    if (on) _ = Report(NewReport(id, "direct", c.Route, appState, platform, StraitCore.ReportUrl(c.Url), c.ClickId, true, firstLaunch, t0));
-                    ev.Route = c.Route;
+                    var route = push ? LinkRoutes.Push : c.Route;
+                    if (on) _ = Report(NewReport(id, "direct", route, appState, platform, StraitCore.ReportUrl(c.Url), c.ClickId, true, firstLaunch, t0));
+                    ev.Route = route;
                     ev.Matched = true;
                     ev.Url = c.Url;
                     ev.Path = c.Path;
