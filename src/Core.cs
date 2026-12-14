@@ -517,6 +517,46 @@ namespace Strait
             return new ReturnNoteResult(day, id, "r" + day + "-" + id);
         }
 
+        /// <summary>B33: storage value of the last push token sent (key <c>strait.pushToken</c>): <c>{"token":…,"at":…}</c>.</summary>
+        public static string PushTokenValue(string token, double at) =>
+            StraitJson.Serialize(new[] { new KeyValuePair<string, object?>("token", token), new KeyValuePair<string, object?>("at", at) });
+
+        /// <summary>
+        /// B33: whether <paramref name="token"/> should be sent at <paramref name="now"/>, and the token it replaces. Sent
+        /// when it differs from the last one sent, or that send is 24 hours old or more (at most one request a day).
+        /// </summary>
+        public static (bool Send, string? PreviousToken) PushTokenDue(string? stored, string token, double now)
+        {
+            Dictionary<string, object?>? last = null;
+            if (!string.IsNullOrEmpty(stored))
+            {
+                try { last = StraitJson.Parse(stored!) as Dictionary<string, object?>; }
+                catch (Exception) { last = null; }
+            }
+            string? lastToken = last != null && last.TryGetValue("token", out var t) && t is string ts && ts.Length > 0 ? ts : null;
+            double? at = last != null && last.TryGetValue("at", out var a) && a is double d && !double.IsNaN(d) && !double.IsInfinity(d) ? d : (double?)null;
+            if (lastToken != token) return (true, lastToken);
+            return (!at.HasValue || now < at.Value || now - at.Value >= DayMs, null);
+        }
+
+        /// <summary>B33: the install tap's id from <c>strait.installTap</c> (B28), or null.</summary>
+        public static string? InstallTapClickId(string? stored)
+        {
+            if (string.IsNullOrEmpty(stored)) return null;
+            try
+            {
+                return StraitJson.Parse(stored!) is Dictionary<string, object?> tap && tap.TryGetValue("clickId", out var c) && c is string id && ClickIdRe.IsMatch(id)
+                    ? id.ToLowerInvariant() : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>B33: the data key of the engine's daily silent push (uninstall tracking).</summary>
+        public const string UninstallCheckKey = "strait_uninstall_check";
+
+        /// <summary>B33: true for the daily uninstall-check silent message (its data): the game shows nothing for it.</summary>
+        public static bool IsUninstallCheck(IDictionary<string, string>? data) => data != null && data.ContainsKey(UninstallCheckKey);
+
         /// <summary>The parsed install tap: a uuid tap id, a finite <c>at</c> &gt; 0, and the days sent (numbers only).</summary>
         internal static (string ClickId, double At, List<int> Sent)? InstallTap(string? stored)
         {

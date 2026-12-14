@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Uninstall tracking (contract B33, shared-spec ADR 0017, engine ADR 0271; off until the workspace turns it on):
+  `SetPushToken(token)` sends the game's FCM / APNs token to `POST /v1/push-token` with the install tap, at most once a
+  day or when it changes, never while switched off; `SetEnabled(false)` asks the engine to forget it (`forget: true`).
+  `StraitCore.IsUninstallCheck(data)` / `UninstallCheckKey` mark the daily silent push.
 - `HandlePushOpen(url, launched)` (contract B32, shared-spec ADR 0016, engine ADR 0270): call it from your push
   plugin's "notification opened" callback with the push's link. It routes like any link and reports the open with
   route `push` (`/v1/resolve` for a short link, else `/v1/open`; queued and retried like every open), joined to the
