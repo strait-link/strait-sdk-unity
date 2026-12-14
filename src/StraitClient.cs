@@ -236,6 +236,8 @@ namespace Strait
         /// the install's own first open, never by later taps; feeds the day 1 / 7 / 30 "came back" notes.
         /// </summary>
         public const string InstallTapKey = "strait.installTap";
+        /// <summary>Storage key of the last push token sent for uninstall tracking (contract B33): <c>{"token":…,"at":…}</c>.</summary>
+        public const string PushTokenKey = "strait.pushToken";
 
         private readonly StraitConfig _config;
         private readonly string _base;
@@ -517,6 +519,12 @@ namespace Strait
         /// </summary>
         public async Task SetEnabled(bool enabled)
         {
+            // B33: read before the switch flips, so the engine can be asked to forget this phone's push token.
+            string? pushed = null;
+            if (!enabled && await IsEnabled())
+            {
+                try { pushed = await _storage.GetItemAsync(PushTokenKey); } catch { pushed = null; }
+            }
             lock (_gate)
             {
                 _enabled = enabled;
@@ -526,6 +534,7 @@ namespace Strait
             catch { /* best effort: this launch still honours it */ }
             if (!enabled)
             {
+                if (!string.IsNullOrEmpty(pushed)) await ForgetPushToken(pushed!);
                 // Opting out also deletes what was saved to send later.
                 await Serial(async () => { await WriteQueue(new List<Dictionary<string, object?>>()); return true; });
                 Task tap;
@@ -577,6 +586,58 @@ namespace Strait
                 lock (_gate) if (ReferenceEquals(_userId, field)) _userId = null;
             }
             catch { /* IsEnabled never throws */ }
+        }
+
+        /// <summary>
+        /// Uninstall tracking (contract B33, off until your workspace turns it on): pass the game's push token every launch
+        /// and whenever it changes. Android: the FCM registration token (Firebase Unity SDK <c>FirebaseMessaging.GetTokenAsync()</c>
+        /// / <c>TokenReceived</c>); iPhone: the APNs device token in hex (Unity's <c>NotificationServices.deviceToken</c> or
+        /// Mobile Notifications' <c>iOSNotificationCenter</c> device token). Sent at most once a day or when it changes,
+        /// with the install's tap, never while switched off. Strait then sends one silent push a day: check it with
+        /// <see cref="StraitCore.IsUninstallCheck"/> and show nothing for it. Never throws.
+        /// </summary>
+        public async Task SetPushToken(string token)
+        {
+            try
+            {
+                token = (token ?? "").Trim();
+                var platform = _config.Platform;
+                if (token.Length == 0 || (platform != "ios" && platform != "android") || !await IsEnabled()) return;
+                long now = Now();
+                string? stored = null, tap = null;
+                try { stored = await _storage.GetItemAsync(PushTokenKey); tap = await _storage.GetItemAsync(InstallTapKey); } catch { /* as unset */ }
+                var due = StraitCore.PushTokenDue(stored, token, now);
+                if (!due.Send) return;
+                var body = new List<KeyValuePair<string, object?>> { Kv("publishableKey", _config.PublishableKey), Kv("platform", platform), Kv("token", token) };
+                if (due.PreviousToken != null) body.Add(Kv("previousToken", due.PreviousToken));
+                var clickId = StraitCore.InstallTapClickId(tap);
+                if (clickId != null) body.Add(Kv("clickId", clickId));
+                body.Add(Kv("sdkVersion", WireSdkVersion));
+                var r = await Call("POST", "/v1/push-token", body);
+                // Kept only after the engine took it (and only while still on); a failure retries at the next call.
+                if (r.Ok && !SwitchedOff()) await _storage.SetItemAsync(PushTokenKey, StraitCore.PushTokenValue(token, now));
+            }
+            catch { /* never throws; the next call retries */ }
+        }
+
+        /// <summary>B33: switching off asks the engine to delete the push token (once, best effort) and forgets it here.</summary>
+        private async Task ForgetPushToken(string stored)
+        {
+            try
+            {
+                var platform = _config.Platform;
+                if (StraitJson.Parse(stored) is Dictionary<string, object?> v && v.TryGetValue("token", out var t) && t is string token && token.Length > 0
+                    && (platform == "ios" || platform == "android"))
+                {
+                    // lookupOnly: the one call that may leave while switching off (it deletes, records nothing).
+                    await Call("POST", "/v1/push-token", new List<KeyValuePair<string, object?>>
+                    {
+                        Kv("publishableKey", _config.PublishableKey), Kv("platform", platform), Kv("token", token), Kv("forget", true),
+                    }, lookupOnly: true);
+                }
+            }
+            catch { /* best effort */ }
+            try { await _storage.SetItemAsync(PushTokenKey, ""); } catch { /* best effort */ }
         }
 
         /// <summary>Known to be off right now (no storage read; for synchronous checks such as the clipboard skip).</summary>
