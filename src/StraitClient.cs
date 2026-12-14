@@ -166,6 +166,13 @@ namespace Strait
         /// Default: none (the flag alone, as before).
         /// </summary>
         public Func<long?>? InstallTime { get; set; }
+
+        /// <summary>
+        /// Consent first (contract B31, shared-spec ADR 0015): true = no answer stored yet reads as off, so nothing
+        /// about the device or the player is sent until the game calls <c>SetEnabled(true)</c> after the player agreed
+        /// (DPDP / GDPR). The answer is kept in <see cref="Storage"/>. Default false: on until <c>SetEnabled(false)</c>.
+        /// </summary>
+        public bool WaitForConsent { get; set; }
     }
 
     /// <summary>One event type for every link case (B9). Wire-identical to the React Native SDK's LinkEvent.</summary>
@@ -598,7 +605,10 @@ namespace Strait
             lock (_gate) return _enabled == false;
         }
 
-        /// <summary>The opt-out switch's current value (see <see cref="SetEnabled"/>). Unreadable storage = on.</summary>
+        /// <summary>
+        /// The opt-out switch's current value (see <see cref="SetEnabled"/>). Nothing stored (or unreadable storage) =
+        /// the default: on, or off until consent with <see cref="StraitConfig.WaitForConsent"/> (B31).
+        /// </summary>
         public async Task<bool> IsEnabled()
         {
             bool? known;
@@ -607,7 +617,7 @@ namespace Strait
             string? v;
             try { v = await _storage.GetItemAsync(EnabledKey); }
             catch { v = null; }
-            lock (_gate) return _enabled ??= v != "0";
+            lock (_gate) return _enabled ??= v == null ? !_config.WaitForConsent : v != "0";
         }
 
         // ------------------------------------------------------------------ fingerprint + events
