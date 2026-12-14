@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `HandlePushOpen(url, launched)` (contract B32, shared-spec ADR 0016, engine ADR 0270): call it from your push
+  plugin's "notification opened" callback with the push's link. It routes like any link and reports the open with
+  route `push` (`/v1/resolve` for a short link, else `/v1/open`; queued and retried like every open), joined to the
+  link's tap. `LinkRoutes.Push` is new. Needs an engine with migration 0270 (an older engine records it as `app_link`).
 - `WaitForConsent` (contract B31, shared-spec ADR 0015): `new StraitConfig { …, WaitForConsent = true }` starts the SDK
   switched off until the game calls `SetEnabled(true)` after the player agreed (DPDP / GDPR consent first). Until then
   no open reports, events, install matching or clipboard reads; links still route (short links through `/v1/lookup`,
