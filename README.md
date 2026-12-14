@@ -268,6 +268,26 @@ An event that can't be sent (offline, 429 or a server error) is kept with the sa
 after the next report that gets through); `TrackEvent` then returns `false`, and `PendingOpenReports()`
 counts it. The tap id is chosen when you call, not at retry time. Refunds are not supported yet (contract B13a). Revenue you must trust (billing, payouts) belongs on your server with the secret key: the app's publishable key is public, so anyone who can guess an order id could send it first.
 
+### Opens from push notifications (`HandlePushOpen`, contract B32)
+
+Put a Strait link in your push data (for example `strait_link: https://<your-handle>.strait.link/cart?utm_source=push`)
+and, in your push plugin's "notification opened" callback, hand that link to Strait instead of opening it yourself:
+
+```csharp
+// Firebase Cloud Messaging for Unity shown; any push plugin works the same way.
+Firebase.Messaging.FirebaseMessaging.MessageReceived += (_, e) =>
+{
+    if (e.Message.NotificationOpened && e.Message.Data.TryGetValue("strait_link", out var link))
+        _ = StraitLinks.Client.HandlePushOpen(link, launched: !Application.isFocused);
+};
+```
+
+It routes like any link (your `OnLink` subscriber gets it, with `Route == LinkRoutes.Push`), and Strait records the
+open as a push open joined to the link's tap, so push campaigns show up in your dashboard next to every other link,
+and later `TrackEvent` revenue joins that tap. `launched: true` says the tap launched the game (it was closed). Call
+it for the notification's link only, not `HandleUrl` as well, or the open counts twice. Nothing is sent while
+switched off (the link still routes).
+
 ### Your user on events (`SetUserId`)
 
 ```csharp
