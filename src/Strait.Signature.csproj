@@ -10,5 +10,7 @@
   <ItemGroup>
     <!-- Unity-only sample (needs UnityEngine); shipped in the UPM package, not compiled here. -->
     <Compile Remove="Samples~/**" />
+    <!-- The Unity bridges (need UnityEngine); compiled by Unity, lint-built by examples/unity/ci. -->
+    <Compile Remove="Unity/**" />
   </ItemGroup>
 </Project>

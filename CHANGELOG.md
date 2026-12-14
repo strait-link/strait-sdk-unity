@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The native bridges ship in the package** (ledger GAP-19, ADR 0002): a new `Strait.Sdk.Unity` assembly with
+  `StraitUnity.Config(key, endpoint)` (PlayerPrefs storage, device fields, phone or tablet, install time and, on Android,
+  the Play Install Referrer, all wired) and `StraitUnity.Connect(client)` (links while the game runs, lifecycle through a
+  hidden `StraitLifecycle` object, then the launch link and the deferred check). iOS device fields come from
+  `Plugins/iOS/StraitDevice.mm` (symbols `StraitDevice_*`, so an old sample copy doesn't collide). Android's Play
+  referrer library is added by EDM4U from `Editor/StraitDependencies.xml` (or one `mainTemplate.gradle` line). Direct and
+  deferred links now work with two calls instead of README code. The Quick start sample uses them (its
+  `StraitDevice.cs` / `.mm` are gone). The C# client is unchanged and stays the one link engine. CI compiles the bridges
+  for the editor, Android and iOS against Unity API stubs; not yet run in the Unity editor or on a device.
 - "Came back" notes (contract B28, shared-spec ADR 0012): the SDK keeps the tap id of the link that brought the
   install (`strait.installTap`, written once by the install's first open) and sends at most three notes per install,
   ever: on day 1, 7 and 30 after the install, the first time the game starts or comes to the front that day

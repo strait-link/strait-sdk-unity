@@ -75,7 +75,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
 | Android: direct links and deferred links | ● Live |  |
 | iPhone links (Universal Links) | ● Live | The links themselves (Apple's Universal Links plus our association file) were proven on a real iPhone with the Swift reference app on 21 Oct 2026. This SDK's iOS glue is covered by unit tests and hasn't run on a real iPhone. The Unity glue itself is beta (row below). |
 | iPhone: install matching (deferred links) | Opt-in | Off until you choose it. Proven on iPhone simulators; the real-iPhone run waits on our App Store listing. Your choice in Dashboard → Settings → iPhone installs: device matching, paste handoff, both or neither, read from Strait at runtime. Device matching is off by default. iPhone matches are labelled Estimated until measured. |
-| Unity glue (MonoBehaviour, PlayerPrefs, plugins) | ◐ Beta | Not yet run in the Unity editor or on a device. |
+| Unity bridges in the package (`StraitUnity`: PlayerPrefs, device fields, install time, Play Install Referrer, lifecycle) | ◐ Beta | Compiled in CI for the editor, Android and iOS against Unity API stubs; not yet run in the Unity editor or on a device. |
 | C# library (`netstandard2.1`) | ◐ Beta | CI-checked with `dotnet test` against the shared vectors. |
 | OpenUPM | – Not yet | Add it from the git URL until it is listed. |
 
@@ -97,13 +97,20 @@ Or with [OpenUPM](https://openupm.com): `openupm add com.strait.sdk`.
 
 The OpenUPM listing is still pending; the git URL above works today.
 
-The package (folder `src/`) compiles into the `Strait.Sdk` assembly; everything is in
-namespace `Strait`. Package Manager → this package → *Samples* → **Quick start** imports a
-ready-made `StraitBootstrap` MonoBehaviour, with the device fields below already wired
-(`StraitDevice.cs` + `StraitDevice.mm`; don't add a second copy of either).
+The package (folder `src/`) compiles into two assemblies, everything in namespace `Strait`: `Strait.Sdk` (the
+plain C# client, no UnityEngine, the part CI tests against the shared vectors) and `Strait.Sdk.Unity` (the
+native bridges, `StraitUnity`). Package Manager → this package → *Samples* → **Quick start** imports a
+ready-made `StraitBootstrap` MonoBehaviour that uses them.
 
-Without Package Manager: copy `src/*.cs` into your project (for example
-`Assets/Strait/`), plus `src/Plugins/iOS/StraitClipboard.mm` for paste handoff, or
+**Android: Google's Install Referrer library.** `StraitUnity.PlayInstallReferrer` reads the install's Play referrer
+through `com.android.installreferrer:installreferrer:2.2`. With the [External Dependency Manager for
+Unity](https://github.com/googlesamples/unity-jar-resolver) (EDM4U, already in most games that use Firebase or ads),
+it is added for you from this package's `Editor/StraitDependencies.xml`. Without EDM4U, add
+`implementation 'com.android.installreferrer:installreferrer:2.2'` to the dependencies of a custom
+`Assets/Plugins/Android/mainTemplate.gradle`. Without the library the deferred link falls back to `/v1/match`.
+
+Without Package Manager: copy `src/*.cs` and `src/Unity/*.cs` into your project (for example
+`Assets/Strait/`), plus `src/Plugins/iOS/*.mm` (paste handoff and device fields), or
 build `src/Strait.Signature.csproj` and drop the DLL into `Assets/Plugins/`. A DLL built
 outside Unity has no iOS clipboard (`IosStraitClipboard.Default` is null there), so for
 paste handoff pass your own `Clipboard`.
@@ -116,13 +123,13 @@ safe to put in your app. Never put your secret key (`st_live_…`) in an app.
 | # | Behaviour | Status |
 |---|---|---|
 | B1 | `publishableKey` in every body (`/v1/match`, `/v1/referrer`, `/v1/resolve`, `/v1/open`, `/v1/event`, `/v1/debug/fingerprint`) | ✓ |
-| B2 | `StraitCore.BrowserScreenWidth` = `ceil(w - 0.001)` | ✓ (the game supplies the width, see below) |
+| B2 | `StraitCore.BrowserScreenWidth` = `ceil(w - 0.001)` | ✓ (`StraitUnity.Config` supplies the width) |
 | B3 | Short-link hosts (endpoint + `LinkHosts`, via `NormalizeLinkHosts`) → `POST /v1/resolve {publishableKey,url,platform}` | ✓ |
 | B4 | `ClassifyUrl` (custom scheme → `https://host/path?q`; `strait_click` tap id removed via `TakeClickId`, returned as `ClickId`) | ✓ |
 | B5 | `closed` for the launch URL, else `AppStateTracker` (2000 / 1000 ms) | ✓ |
-| B6a | Reinstall-safe first open: `StraitConfig.InstallTime` stored as `strait.installTime`; a changed install time clears the restored flag and runs the check again (`StraitCore.FirstLaunchState`, vectors v11) | ✓ (the game supplies it, see below) |
+| B6a | Reinstall-safe first open: `StraitConfig.InstallTime` stored as `strait.installTime`; a changed install time clears the restored flag and runs the check again (`StraitCore.FirstLaunchState`, vectors v11) | ✓ (`StraitUnity.Config` supplies it) |
 | B6 | Deferred check once per install (`strait.deferredChecked`), skipped but marked when launched by a link; marked only once the engine answered (no answer / 429 / 5xx → `reason:"network"`, retried next launch); `CheckDeferred()` sends no `openId` | ✓ |
-| B7 | Android: referrer `strait_link` → `/v1/referrer {linkId, clickId, openId, at}`, else or on a miss → `/v1/match` (same `openId`) | ✓ (the game supplies the referrer) |
+| B7 | Android: referrer `strait_link` → `/v1/referrer {linkId, clickId, openId, at}`, else or on a miss → `/v1/match` (same `openId`) | ✓ (`StraitUnity.Config` supplies the referrer) |
 | B8 | iOS: `/v1/match` with device fields + `openId`, `at` | ✓ |
 | B9 | One `LinkEvent` type, replayed to late `OnLink` subscribers; `OnLinkStart` with the same id | ✓ |
 | B10 | Never throws; network failure → `matched:false, reason:"network"` | ✓ |
@@ -130,13 +137,13 @@ safe to put in your app. Never put your secret key (`st_live_…`) in an app.
 | B12 | `SplitUrl` matches the vectors exactly (no `System.Uri`) | ✓ |
 | B13 | `TrackEvent`, `ReportFingerprint` (origin `app`), `CompareFingerprint` | ✓ |
 | B13a | `TrackEvent(eventId:)` (else `StraitCore.NewEventId`); no answer / 429 / 5xx → saved in `strait.pendingOpens` (`"type":"event"`, no key) and flushed to `/v1/event` | ✓ |
-| B14 | Every open reported exactly once (`NewOpenId` = `LinkEvent.Id`); failed reports saved under `strait.pendingOpens` and retried; a 429/5xx stops the flush and holds the queue (`StraitCore.RetryDelayMs`, `Retry-After`, C1); `PendingOpenReports()`, `FlushOpenReports()`; `deviceClass` (`StraitConfig.DeviceClass`: `StraitCore.DeviceClassForModel` on iOS, `DeviceClassForSize(smallestScreenWidthDp)` on Android) on `/v1/resolve` and `/v1/open` | ✓ (the game supplies it, see below) |
+| B14 | Every open reported exactly once (`NewOpenId` = `LinkEvent.Id`); failed reports saved under `strait.pendingOpens` and retried; a 429/5xx stops the flush and holds the queue (`StraitCore.RetryDelayMs`, `Retry-After`, C1); `PendingOpenReports()`, `FlushOpenReports()`; `deviceClass` (`StraitConfig.DeviceClass`: `StraitCore.DeviceClassForModel` on iOS, `DeviceClassForSize(smallestScreenWidthDp)` on Android) on `/v1/resolve` and `/v1/open` | ✓ (`StraitUnity.Config` supplies it) |
 | B15 | `TrackEvent` carries the tap id of the last attributed open (`strait.lastTap`, ≤7 days); `clickId:` overrides | ✓ |
 | B16 | Every attributed open supplies the tap id: the `clickId` in the `/v1/resolve`, `/v1/match` and `/v1/referrer` replies is remembered (`ReplyClickId`) | ✓ |
-| B26 | Android: the install carries the raw Play referrer (`installReferrer`, 1..4096 chars, `StraitCore.InstallReferrerField`, vectors v12) on `/v1/referrer` and the `/v1/match` fallback; never on `CheckDeferred()` or while off. Strait keeps only the five `utm_*` tags; `gclid` and the rest are dropped on arrival, never stored | ✓ (the game supplies the referrer) |
+| B26 | Android: the install carries the raw Play referrer (`installReferrer`, 1..4096 chars, `StraitCore.InstallReferrerField`, vectors v12) on `/v1/referrer` and the `/v1/match` fallback; never on `CheckDeferred()` or while off. Strait keeps only the five `utm_*` tags; `gclid` and the rest are dropped on arrival, never stored | ✓ (`StraitUnity.Config` supplies the referrer) |
 | B27 | `SetUserId(id)` after your sign-in, `SetUserId(null)` on sign-out: later `TrackEvent` bodies carry `userId` + `userIdHashed` (`StraitCore.UserIdField`, vectors v14), read when `TrackEvent` is called so a saved event keeps it; never on any other call. Emails and phone numbers are sent as SHA-256 hex, never raw; memory only, never logged; ignored while off and cleared by `SetEnabled(false)` | ✓ |
 | B28 | "Came back" notes: the install's own first open keeps its tap id once (`strait.installTap`, `StraitCore.InstallTapValue`; cleared at a first launch, never overwritten by later taps); on `Start` and `OnAppState("active")`, `StraitCore.ReturnNote` (vectors v17) sends at most one note on day 1, 7 and 30 after the install: `POST /v1/open {kind:"return", day, clickId, openId:"r<day>-<tap id>"}`, marked sent first, saved and retried like an open; nothing while off, and `SetEnabled(false)` deletes the install tap | ✓ (not released yet) |
-| B17 | `screenWidth` is the portrait (shorter-side) width in any orientation: `StraitCore.PortraitScreenWidth(w, h)` | ✓ (the game supplies the size, see below) |
+| B17 | `screenWidth` is the portrait (shorter-side) width in any orientation: `StraitCore.PortraitScreenWidth(w, h)` | ✓ (`StraitUnity.Config` supplies the size) |
 | B18 | Only host + path (+ the first `utm_source`) of a reported URL go to `/v1/open` / `/v1/resolve` or into `strait.pendingOpens` (`StraitCore.ReportUrl`; older queued reports stripped on read); an expired remembered tap is deleted at `Start` and by `TrackEvent` (`StraitCore.StaleTap`); an empty `PublishableKey` or `Endpoint` throws `ArgumentException` | ✓ |
 | B19 | iPhone paste handoff, chosen in the Dashboard and read live from the `/v1/match` reply (`ios.pasteHandoff`): device matching first, then detect without a prompt, read only when a web URL is likely, `StraitCore.ParseHandoffUrl`, `POST /v1/handoff/claim`; `ClaimHandoff(text)` for a paste button | ✓ (C# core + client CI-tested; the native `StraitClipboard.mm` is not compiled in CI, see below) |
 | B22 | Old Firebase page.link links: on a `*.page.link` link host, a short link → `/v1/resolve` (the engine matches the imported old host + code); a long link (`/?link=<http(s) URL>`) → its `link=` value is the destination, read on the device with no lookup (`StraitCore.PageLinkLongLink`) | ✓ (unit tests only, not on a device) |
@@ -176,8 +183,7 @@ sent while switched off, and `SetEnabled(false)` deletes the stored install tap,
 ## Wire it into a game
 
 ```csharp
-using System;
-using System.Threading.Tasks;
+using System.Collections.Generic;
 using Strait;
 using UnityEngine;
 
@@ -188,46 +194,44 @@ public class StraitLinks : MonoBehaviour
     async void Start()
     {
         DontDestroyOnLoad(gameObject);
-        Client = new StraitClient(new StraitConfig
-        {
-            PublishableKey = "st_pub_live_…",
-            Endpoint = "https://<your-handle>.strait.link",
-            LinkHosts = { "go.yourbrand.com" },          // custom domains (coming soon), if any
-            Storage = new PlayerPrefsStore(),
-            Platform = Application.platform == RuntimePlatform.Android ? "android"
-                     : Application.platform == RuntimePlatform.IPhonePlayer ? "ios" : "other",
-            DeviceFields = StraitDevice.Collect,
-            DeviceClass = StraitDevice.Class,          // phone / tablet on open reports (see Device fields)
-            InstallTime = StraitDevice.InstallTime,    // reinstalls from a link (see Reinstalls and backups)
-            InstallReferrer = Application.platform == RuntimePlatform.Android ? PlayReferrer.Get : null,
-            // Transport = new UnityWebRequestTransport(),   // required on WebGL (no HttpClient there)
-        });
+        var config = StraitUnity.Config("st_pub_live_…", "https://<your-handle>.strait.link");
+        // config.LinkHosts.Add("go.yourbrand.com");   // custom domains, if any
+        // config.WaitForConsent = true;                // consent first (see User consent)
+        // config.Transport = new UnityWebRequestTransport(); // required on WebGL (no HttpClient there)
+        Client = new StraitClient(config);
 
         Client.OnLinkStart += s => ShowSpinner();       // resolving can take a few seconds on a slow network
         Client.OnLink += e =>                           // past events are replayed to you
         {
             HideSpinner();
-            if (e.Matched) Route(e.Path, e.Params);     // e.Kind direct/deferred, e.AppState, e.LinkId …
+            if (e.Matched) Route(e.Path, e.Params);     // e.Kind direct/deferred, e.Route, e.AppState, e.LinkId …
             else Debug.Log($"Strait: {e.Kind} link not matched ({e.Reason})");
         };
 
-        // Links that arrive while the game is running:
-        Application.deepLinkActivated += url => _ = Client.HandleUrl(url);
-        // The link that launched the game ("" when none), then the deferred check (once per install):
-        await Client.Start(Application.absoluteURL);
+        // Links while the game runs (Application.deepLinkActivated), app-state changes, then the link that
+        // launched the game (Application.absoluteURL) and the once-per-install deferred check.
+        await StraitUnity.Connect(Client);
     }
-
-    // Lifecycle → app-state labels (background vs foreground). Coming back to the
-    // front ("active") also sends any open reports saved while offline.
-    void OnApplicationPause(bool paused) => Client?.OnAppState(paused ? AppLifecycle.Background : AppLifecycle.Active);
-    void OnApplicationFocus(bool focused) => Client?.OnAppState(focused ? AppLifecycle.Active : AppLifecycle.Inactive);
-    void OnDestroy() => Client?.Stop();
 
     void ShowSpinner() { /* … */ }
     void HideSpinner() { /* … */ }
-    void Route(string path, System.Collections.Generic.IReadOnlyDictionary<string, string> query) { /* … */ }
+    void Route(string path, IReadOnlyDictionary<string, string> query) { /* … */ }
 }
 ```
+
+`StraitUnity.Config` wires every native bridge the client needs (ADR [0002](docs/adr/0002-unity-native-bridges.md)):
+
+| Config field | Bridge (in the package) | Why |
+|---|---|---|
+| `Storage` | `StraitPlayerPrefsStore` (PlayerPrefs) | the once-per-install flag, the consent answer and unsent reports survive restarts |
+| `DeviceFields` | `StraitUnity.DeviceFields`: Android `DisplayMetrics` / `Locale` / `TimeZone`; iOS `Plugins/iOS/StraitDevice.mm` (`UIScreen`, `NSLocale`, `NSTimeZone`) | the deferred match compares them with what the browser saw at the tap (B8, B17) |
+| `DeviceClass` | `StraitUnity.DeviceClass`: Android `smallestScreenWidthDp`; iOS `SystemInfo.deviceModel` | phone or tablet on open reports (B14) |
+| `InstallTime` | `StraitUnity.InstallTime`: Android `firstInstallTime`; iOS a backup-excluded marker file | a reinstall restored from a backup still gets its deferred link (B6a) |
+| `InstallReferrer` | `StraitUnity.PlayInstallReferrer` (Android, Google's Install Referrer library) | the exact deferred link on Android, no fingerprint (B7, B26) |
+
+`StraitUnity.Connect` adds a hidden `StraitLifecycle` object (kept across scenes) that feeds pause and focus to the
+client, so coming back to the front sends saved open reports. Any field can be changed before the client is
+created. The C# client stays the one link engine on every platform; the bridges only read what Unity has no API for.
 
 ### Reinstalls and backups (`InstallTime`, contract B6a)
 
@@ -236,7 +240,7 @@ again, and restored or new iPhones bring it back too. Without `InstallTime` the 
 done" flag makes a reinstall from a link skip its deferred link and go uncounted. With it, the SDK stores the
 install time next to the flag (`strait.installTime`) and runs the check again when the install time changed.
 An update keeps its install time, so it never counts as a new install, and a game updated from an older SDK
-adopts the time without a new check. `StraitDevice.InstallTime` (below, also in the Quick start sample)
+adopts the time without a new check. `StraitUnity.InstallTime` (in the package)
 reads `PackageInfo.firstInstallTime` on Android and, on iOS (no install-time API), a marker file in a
 backup-excluded `Library/Application Support/Strait/` folder. Left out, or when it returns null or throws,
 the flag works alone as before. Optional extra on Android: exclude the PlayerPrefs file from backup in your
@@ -319,139 +323,14 @@ checks the key and endpoint only. Intent filters and Associated Domains stay wit
 docs: the SDK can't see them. `Doctor.Findings(...)` is the same check as a pure function over a file you
 fetched yourself.
 
-### PlayerPrefs storage
+### Your own storage or device fields
 
-```csharp
-public sealed class PlayerPrefsStore : IKeyValueStore
-{
-    public Task<string> GetItemAsync(string key) =>
-        Task.FromResult(PlayerPrefs.HasKey(key) ? PlayerPrefs.GetString(key) : null);
-    public Task SetItemAsync(string key, string value)
-    {
-        PlayerPrefs.SetString(key, value);
-        PlayerPrefs.Save();                     // persist now; the deferred flag and saved open reports must survive a crash
-        return Task.CompletedTask;
-    }
-}
-```
-
-### Device fields (deferred-match fingerprint)
-
-The values must match what the browser saw when the user tapped the link: CSS
-`screen.width` (portrait, rounded like Chrome), `devicePixelRatio`, the locale and the IANA
-time zone. Do not use `Screen.width`, which follows Unity's render scaling and orientation.
-Without them `/v1/match` answers 400 and the install is never matched. Pass the collector
-as `DeviceFields = StraitDevice.Collect` (the Quick start sample does).
-`StraitDevice.Class` below gives `DeviceClass` (phone or tablet, sent with open reports):
-the hardware model on iOS (an iPad says "iPad…" even for an iPhone-only game) and the
-standard smallest-width rule on Android (600 dp or more = tablet).
-
-```csharp
-#nullable enable // Assets/ compiles with nullable off; this keeps `string?` from warning (CS8632)
-using Strait;
-using UnityEngine;
-
-public static class StraitDevice
-{
-    public static DeviceFields? Collect()
-    {
-#if UNITY_ANDROID && !UNITY_EDITOR
-        using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
-        using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
-        using var res = activity.Call<AndroidJavaObject>("getResources");
-        using var dm = res.Call<AndroidJavaObject>("getDisplayMetrics");
-        float density = dm.Get<float>("density");
-        using var locale = new AndroidJavaClass("java.util.Locale").CallStatic<AndroidJavaObject>("getDefault");
-        using var tz = new AndroidJavaClass("java.util.TimeZone").CallStatic<AndroidJavaObject>("getDefault");
-        return new DeviceFields
-        {
-            ScreenWidth = StraitCore.PortraitScreenWidth(Display.main.systemWidth / density, Display.main.systemHeight / density),
-            PixelRatio = density,
-            Language = locale.Call<string>("toLanguageTag"),
-            Timezone = tz.Call<string>("getID"),
-        };
-#elif UNITY_IOS && !UNITY_EDITOR
-        return new DeviceFields
-        {
-            ScreenWidth = StraitCore.BrowserScreenWidth(_StraitScreenPortraitWidth()),
-            PixelRatio = _StraitScreenScale(),
-            Language = _StraitLanguage(),
-            Timezone = _StraitTimezone(),
-        };
-#else
-        return null;                            // editor / desktop: the match request omits device fields
-#endif
-    }
-
-    /// <summary>Phone or tablet for open reports (contract B14). iPad Safari sends a Mac user agent, so only the game can say iPad.</summary>
-    public static string? Class()
-    {
-#if UNITY_ANDROID && !UNITY_EDITOR
-        using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
-        using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
-        using var res = activity.Call<AndroidJavaObject>("getResources");
-        using var conf = res.Call<AndroidJavaObject>("getConfiguration");
-        return StraitCore.DeviceClassForSize(conf.Get<int>("smallestScreenWidthDp")); // >= 600 dp = tablet
-#elif UNITY_IOS && !UNITY_EDITOR
-        return StraitCore.DeviceClassForModel(SystemInfo.deviceModel);              // "iPad13,4" -> tablet
-#else
-        return null;                            // editor / desktop: not sent
-#endif
-    }
-
-    /// <summary>
-    /// The game's install time in Unix ms (contract B6a): PlayerPrefs comes back from Android Auto Backup and iPhone
-    /// backups, and with it the "deferred check done" flag; a changed install time tells the SDK this is a new install.
-    /// Android: PackageInfo.firstInstallTime (an update keeps it). iOS has no install-time API: a marker file in
-    /// Library/Application Support/Strait, excluded from backup, holds the time it was created, so a restored or new
-    /// iPhone (no marker) gets a new time. A throw is fine: the SDK treats it as unknown.
-    /// </summary>
-    public static long? InstallTime()
-    {
-#if UNITY_ANDROID && !UNITY_EDITOR
-        using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
-        using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
-        using var pm = activity.Call<AndroidJavaObject>("getPackageManager");
-        using var info = pm.Call<AndroidJavaObject>("getPackageInfo", activity.Call<string>("getPackageName"), 0);
-        return info.Get<long>("firstInstallTime");
-#elif UNITY_IOS && !UNITY_EDITOR
-        // persistentDataPath is <app>/Documents; Library is its sibling. The time is kept inside the file, so it
-        // doesn't depend on how the runtime reports file creation times.
-        var dir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.persistentDataPath), "Library", "Application Support", "Strait");
-        var file = System.IO.Path.Combine(dir, "install-time");
-        if (System.IO.File.Exists(file) && long.TryParse(System.IO.File.ReadAllText(file), out var saved)) return saved;
-        System.IO.Directory.CreateDirectory(dir);
-        UnityEngine.iOS.Device.SetNoBackupFlag(dir);
-        var now = System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        System.IO.File.WriteAllText(file, now.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        UnityEngine.iOS.Device.SetNoBackupFlag(file);
-        return now;
-#else
-        return null;                            // editor / desktop: the once-per-install flag alone
-#endif
-    }
-
-#if UNITY_IOS && !UNITY_EDITOR
-    [System.Runtime.InteropServices.DllImport("__Internal")] static extern float _StraitScreenPortraitWidth();
-    [System.Runtime.InteropServices.DllImport("__Internal")] static extern float _StraitScreenScale();
-    [System.Runtime.InteropServices.DllImport("__Internal")] static extern string _StraitLanguage();
-    [System.Runtime.InteropServices.DllImport("__Internal")] static extern string _StraitTimezone();
-#endif
-}
-```
-
-`Assets/Plugins/iOS/StraitDevice.mm` (Unity has no API for `UIScreen.scale` or the IANA zone):
-
-```objc
-#import <UIKit/UIKit.h>
-static char *StraitDup(NSString *s) { const char *c = [s UTF8String]; char *r = (char *)malloc(strlen(c) + 1); strcpy(r, c); return r; }
-extern "C" {
-  float _StraitScreenPortraitWidth() { CGSize s = UIScreen.mainScreen.bounds.size; return (float)MIN(s.width, s.height); }
-  float _StraitScreenScale() { return (float)UIScreen.mainScreen.scale; }
-  char *_StraitLanguage() { return StraitDup(NSLocale.preferredLanguages.firstObject ?: @"en"); }
-  char *_StraitTimezone() { return StraitDup(NSTimeZone.localTimeZone.name); }
-}
-```
+`StraitUnity.Config` sets everything below; replace a field only for a reason (for example an encrypted store).
+`Storage` is any `IKeyValueStore` that keeps values across launches (the in-memory default runs the deferred check
+on every cold start). `DeviceFields` must match what the browser saw when the person tapped the link: CSS
+`screen.width` (portrait, rounded like Chrome, `StraitCore.PortraitScreenWidth`), `devicePixelRatio`, the locale and
+the IANA time zone, never `Screen.width` (it follows Unity's render scaling and orientation); without them
+`/v1/match` answers 400 and the install is never matched. Read `src/Unity/StraitUnity.cs` for the reference code.
 
 ### Old Firebase page.link links (B22)
 
@@ -526,44 +405,10 @@ consent, and the result arrives as a normal `OnLink` event.
 
 ### Android Play Install Referrer
 
-Add `com.android.installreferrer:installreferrer:2.2` to your Gradle dependencies, either
-with a custom `mainTemplate.gradle` or with EDM4U. Then:
-
-```csharp
-public static class PlayReferrer
-{
-    public static async Task<string> Get()
-    {
-        var tcs = new TaskCompletionSource<string>();
-        using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
-        var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
-        var client = new AndroidJavaClass("com.android.installreferrer.api.InstallReferrerClient")
-            .CallStatic<AndroidJavaObject>("newBuilder", activity).Call<AndroidJavaObject>("build");
-        client.Call("startConnection", new Listener(client, tcs));
-        var done = await Task.WhenAny(tcs.Task, Task.Delay(5000));
-        return done == tcs.Task ? tcs.Task.Result : null;   // no referrer → Strait falls back to /v1/match
-    }
-
-    sealed class Listener : AndroidJavaProxy
-    {
-        readonly AndroidJavaObject _client; readonly TaskCompletionSource<string> _tcs;
-        public Listener(AndroidJavaObject c, TaskCompletionSource<string> t)
-            : base("com.android.installreferrer.api.InstallReferrerStateListener") { _client = c; _tcs = t; }
-        void onInstallReferrerSetupFinished(int code)
-        {
-            try
-            {
-                if (code != 0) { _tcs.TrySetResult(null); return; }         // 0 = OK
-                using var details = _client.Call<AndroidJavaObject>("getInstallReferrer");
-                _tcs.TrySetResult(details.Call<string>("getInstallReferrer"));
-            }
-            catch { _tcs.TrySetResult(null); }
-            finally { _client.Call("endConnection"); }
-        }
-        void onInstallReferrerServiceDisconnected() => _tcs.TrySetResult(null);
-    }
-}
-```
+`StraitUnity.Config` sets `InstallReferrer = StraitUnity.PlayInstallReferrer` on Android. It needs Google's library
+(see [Install](#install): EDM4U adds it from the package, or one `mainTemplate.gradle` line), waits up to 5 seconds
+for the Play Store, and returns null (the SDK then asks `/v1/match`) when the library is missing or the Play Store
+doesn't answer.
 
 ### WebGL: UnityWebRequest transport
 
@@ -605,7 +450,7 @@ public sealed class UnityWebRequestTransport : IStraitRetryAfterTransport
 
 ## User consent / opt-out
 
-If your game asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), call `await Client.SetEnabled(false)` until the person agrees: Strait then sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches in your `Storage` (use `PlayerPrefsStore`, not the in-memory default); `SetEnabled(true)` turns it back on (default: on) and `IsEnabled()` reads it. Call it before `Start` on a first launch so the deferred check waits for the answer; `SetEnabled(true)` then runs it.
+If your game asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), call `await Client.SetEnabled(false)` until the person agrees: Strait then sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches in your `Storage` (`StraitUnity.Config` uses `StraitPlayerPrefsStore`; not the in-memory default); `SetEnabled(true)` turns it back on (default: on) and `IsEnabled()` reads it. Call it before `Start` on a first launch so the deferred check waits for the answer; `SetEnabled(true)` then runs it.
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `Matched = false, Reason = "disabled"`. Whether you need consent, and for what, is a question for your own legal advice.
 
 ## API summary
