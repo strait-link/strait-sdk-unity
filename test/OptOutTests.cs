@@ -48,7 +48,7 @@ namespace Strait.Tests
 
         private static Engine Replying(Func<string, (int, string)> reply) => new Engine(p => Task.FromResult(reply(p)));
 
-        private static StraitClient Make(Engine engine, IKeyValueStore storage, List<LinkEvent>? events = null, string platform = "android")
+        private static StraitClient Make(Engine engine, IKeyValueStore storage, List<LinkEvent>? events = null, string platform = "android", bool waitForConsent = false)
         {
             var s = new StraitClient(new StraitConfig
             {
@@ -60,6 +60,7 @@ namespace Strait.Tests
                 DeviceFields = () => new DeviceFields { ScreenWidth = 411, PixelRatio = 2.625, Language = "en", Timezone = "Asia/Kolkata" },
                 Transport = engine,
                 Clock = () => T,
+                WaitForConsent = waitForConsent,
             });
             if (events != null) s.OnLink += e => { lock (events) events.Add(e); };
             return s;
@@ -317,6 +318,54 @@ namespace Strait.Tests
             Assert.True(await s.IsEnabled());
             Assert.True(await s.TrackEvent("signup"));
             Assert.Equal(new[] { "/v1/event" }, e.Calls);
+        }
+
+        // B31 (shared-spec ADR 0015): WaitForConsent = off until the game says the player agreed.
+
+        [Fact]
+        public async Task WaitForConsentSendsNothingUntilTheAnswerAndLinksStillRoute()
+        {
+            var e = new Engine();
+            var store = new MemoryKeyValueStore();
+            var events = new List<LinkEvent>();
+            var s = Make(e, store, events, waitForConsent: true);
+            Assert.False(await s.IsEnabled());
+            await s.Start(null);
+            await s.HandleUrl("acme://product/42");
+            Assert.False(await s.TrackEvent("purchase", eventId: "ord_1"));
+            await Settle();
+            Assert.Empty(e.Calls);
+            Assert.Contains(events, x => x.Matched && x.RawUrl == "acme://product/42");
+            Assert.Equal("", await Get(store, StraitClient.DeferredFlag)); // the check waits for the answer
+        }
+
+        [Fact]
+        public async Task WaitForConsentSetEnabledTrueIsTheConsentAndIsKept()
+        {
+            var e = new Engine();
+            var store = new MemoryKeyValueStore();
+            var s = Make(e, store, waitForConsent: true);
+            await s.Start(null);
+            await Settle();
+            Assert.Empty(e.Calls);
+            await s.SetEnabled(true);
+            await Settle();
+            Assert.Contains("/v1/match", e.Calls);
+            Assert.Equal("1", await Get(store, StraitClient.EnabledKey));
+            Assert.True(await Make(new Engine(), store, waitForConsent: true).IsEnabled()); // next launch
+        }
+
+        [Fact]
+        public async Task WaitForConsentKeepsARefusalAndReadsUnreadableStorageAsOff()
+        {
+            var store = new MemoryKeyValueStore();
+            await Make(new Engine(), store, waitForConsent: true).SetEnabled(false);
+            Assert.False(await Make(new Engine(), store, waitForConsent: true).IsEnabled());
+            var e = new Engine();
+            var s = Make(e, new ThrowingStore(), waitForConsent: true);
+            Assert.False(await s.IsEnabled());
+            Assert.False(await s.TrackEvent("signup"));
+            Assert.Empty(e.Calls);
         }
 
         private sealed class ThrowingStore : IKeyValueStore
