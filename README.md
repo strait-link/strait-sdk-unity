@@ -64,7 +64,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
   -d '{"publishableKey":"st_pub_live_…","url":"https://<your-handle>.strait.link/summer","platform":"android"}'
 ```
 
-**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **Dashboard → Get started** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
+**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **your developer page → Keys** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
 
 **3. Wire it.** In Package Manager, open this package's **Samples** and import **Quick start**: it adds a ready-made `StraitBootstrap` MonoBehaviour. Put your key and link address in it, then follow [Wire it into a game](#wire-it-into-a-game).
 
@@ -74,7 +74,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
 |---|---|---|
 | Android: direct links and deferred links | ● Live |  |
 | iPhone links (Universal Links) | ● Live | The links themselves (Apple's Universal Links plus our association file) were proven on a real iPhone with the Swift reference app on 21 Oct 2026. This SDK's iOS glue is covered by unit tests and hasn't run on a real iPhone. The Unity glue itself is beta (row below). |
-| iPhone: install matching (deferred links) | Opt-in | Off until you choose it. Proven on iPhone simulators; the real-iPhone run waits on our App Store listing. Your choice in Dashboard → Settings → iPhone installs: device matching, paste handoff, both or neither, read from Strait at runtime. Device matching is off by default. iPhone matches are labelled Estimated until measured. |
+| iPhone: install matching (deferred links) | Opt-in | Off until you choose it. Proven on iPhone simulators; the real-iPhone run waits on our App Store listing. Your choice in your developer page → Health: device matching, paste handoff, both or neither, read from Strait at runtime. Device matching is off by default. iPhone matches are labelled Estimated until measured. |
 | Unity glue (MonoBehaviour, PlayerPrefs, plugins) | ◐ Beta | Not yet run in the Unity editor or on a device. |
 | C# library (`netstandard2.1`) | ◐ Beta | CI-checked with `dotnet test` against the shared vectors. |
 | OpenUPM | – Not yet | Add it from the git URL until it is listed. |
@@ -108,7 +108,7 @@ build `src/Strait.Signature.csproj` and drop the DLL into `Assets/Plugins/`. A D
 outside Unity has no iOS clipboard (`IosStraitClipboard.Default` is null there), so for
 paste handoff pass your own `Clipboard`.
 
-**Publishable key:** Dashboard → Get started → Publishable key (`st_pub_live_…`). It is
+**Publishable key:** Your developer page → Keys → Your app key (`st_pub_live_…`). It is
 safe to put in your app. Never put your secret key (`st_live_…`) in an app.
 
 ## Contract coverage
@@ -314,7 +314,7 @@ characters are not sent (and clear the previous one). Anyone with your publishab
 ### Check your setup (doctor)
 
 Most "the link opens the browser, not my game" problems are setup: the game's package / bundle ID or its
-Android signing certificate isn't listed in Dashboard → Apps & stores, or a secret key is in the game.
+Android signing certificate isn't listed in step 2 of your developer page, or a secret key is in the game.
 `Doctor()` checks your key, your endpoint and your link host's `/.well-known/assetlinks.json` (Android) or
 `/.well-known/apple-app-site-association` (iOS) against this game (contract B23). It makes one GET, never
 throws, logs each finding and returns a `DoctorReport`. Call it in debug builds only; it never runs by itself.
@@ -490,8 +490,7 @@ iPhone.
 
 ### iPhone deferred links (opt-in): you choose the method (B19)
 
-On iPhone there is no install referrer. **You choose, in the Dashboard (Settings → iPhone
-installs), how Strait finds the link after an install.** There are two switches, and any
+On iPhone there is no install referrer. **You choose, on your developer page (Health), how Strait finds the link after an install.** There are two switches, and any
 combination works:
 
 | Device matching | Paste handoff | What happens on the first launch after install |
@@ -685,7 +684,7 @@ Measured 25 Oct 2026 on 0.8.7.
 `purchase` event. Its `Packages/manifest.json` installs the SDK from this repo's `src/`.
 
 1. Copy `examples/unity/Assets/Resources/strait-config.example.json` to `strait-config.json` (git-ignored)
-   and set your publishable key (`st_pub_…`, Dashboard → Get started).
+   and set your publishable key (`st_pub_…`, your developer page → Keys).
 2. Open `examples/unity` in Unity Hub (2022.3), add the `StraitSample` component to a GameObject in your
    first scene.
 3. Player Settings: add the `straitsample` URL scheme, build to a phone and open `straitsample://product/42`.

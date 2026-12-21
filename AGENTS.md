@@ -18,8 +18,8 @@ Keep `?path=src`. Android also needs `com.android.installreferrer:installreferre
 
 ## Keys (the rule agents get wrong most)
 
-- **Publishable key** `st_pub_live_…` (Dashboard → Get started): goes in the app. It is the only key this SDK takes (`publishableKey`).
-- **Secret key** `st_live_…` (Dashboard → Settings → Secret keys): server only. Never put it in an app: anyone can extract it and change your links.
+- **Publishable key** `st_pub_live_…` (your developer page → Keys): goes in the app. It is the only key this SDK takes (`publishableKey`).
+- **Secret key** `st_live_…` (developer page → Keys): server only. Never put it in an app: anyone can extract it and change your links.
 - Never commit either key's real value to this repo, tests or examples. Use placeholders like `st_pub_live_…`.
 
 ## Receive links: the one pattern
@@ -80,7 +80,7 @@ adb shell pm get-app-links <package.name>
    with `e.Matched == true`. The tap and the open appear in Dashboard → Analytics.
 4. Deferred (Android): install from a Google Play internal-testing build, tap the link before installing, open
    the app: `OnLink` fires with `e.Kind == "deferred"`, `e.Route == "install_referrer"`. iPhone links are live; iPhone install matching is opt-in and an Estimated match: the customer picks device matching and/or paste handoff in
-   Dashboard → Settings → iPhone installs (device matching is off by default for new workspaces).
+   your developer page → Health (device matching is off by default for new workspaces).
 
 If links open the browser: a missing SHA-256 (most often the Play App Signing key from Play Console → App
 integrity), a typo in the host, or the app was installed before the files were right (reinstall). See
