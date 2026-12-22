@@ -16,7 +16,7 @@ A tap opens the exact screen, and every link open and install is recorded in you
 <p align="center">
   <a href="https://github.com/strait-link/strait-sdk-unity/tags"><img alt="Latest version" src="https://img.shields.io/github/v/tag/strait-link/strait-sdk-unity?sort=semver&label=version&style=flat-square&labelColor=0F0D0A&color=423B33"></a>
   <a href="https://straitlink.in/platform-status/"><img alt="SDK: Beta" src="https://img.shields.io/badge/SDK-beta-423B33?style=flat-square&labelColor=0F0D0A"></a>
-  <a href="https://straitlink.in/iphone-status/"><img alt="iPhone links: live · install matching: opt-in" src="https://img.shields.io/badge/iPhone%20links-live%20%C2%B7%20install%20matching%3A%20opt--in-423B33?style=flat-square&labelColor=0F0D0A"></a>
+  <a href="https://straitlink.in/iphone-status/"><img alt="iPhone links: live · install matching: live, off by default" src="https://img.shields.io/badge/iPhone%20links-live%20%C2%B7%20install%20matching%3A%20live%2C%20off%20by%20default-423B33?style=flat-square&labelColor=0F0D0A"></a>
   <a href="https://github.com/strait-link/strait-sdk-unity/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/strait-link/strait-sdk-unity/ci.yml?branch=main&label=CI&style=flat-square&labelColor=0F0D0A"></a>
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-423B33?style=flat-square&labelColor=0F0D0A"></a>
 </p>
@@ -64,7 +64,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
   -d '{"publishableKey":"st_pub_live_…","url":"https://<your-handle>.strait.link/summer","platform":"android"}'
 ```
 
-**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **Dashboard → Get started** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
+**You should see:** `{"matched":true,"longUrl":"https://shop.example.com/product/42",…}`. The key comes from **your developer page → Keys** and is safe in apps. `"reason":"not_found"` means the key is from another workspace or the path is wrong. The check counts as one tap in **Dashboard → Analytics**.
 
 **3. Wire it.** In Package Manager, open this package's **Samples** and import **Quick start**: it adds a ready-made `StraitBootstrap` MonoBehaviour. Put your key and link address in it, then follow [Wire it into a game](#wire-it-into-a-game).
 
@@ -74,12 +74,12 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
 |---|---|---|
 | Android: direct links and deferred links | ● Live |  |
 | iPhone links (Universal Links) | ● Live | The links themselves (Apple's Universal Links plus our association file) were proven on a real iPhone with the Swift reference app on 21 Oct 2026. This SDK's iOS glue is covered by unit tests and hasn't run on a real iPhone. The Unity glue itself is beta (row below). |
-| iPhone: install matching (deferred links) | Opt-in | Off until you choose it. Proven on iPhone simulators; the real-iPhone run waits on our App Store listing. Your choice in Dashboard → Settings → iPhone installs: device matching, paste handoff, both or neither, read from Strait at runtime. Device matching is off by default. iPhone matches are labelled Estimated until measured. |
+| iPhone: install matching (deferred links) | ● Live, off by default | The match itself was proven on a real iPhone (iPhone 13, iOS 26.1) with the Swift reference app on 22 Dec 2026, and on iPhone simulators; this SDK's iOS glue is covered by unit tests. Off until the workspace owner switches it on in your developer page → Health: device matching, paste handoff, both or neither, read from Strait at runtime. iPhone matches are labelled Estimated. Where it stands: [iPhone status](https://straitlink.in/iphone-status/). |
 | Unity glue (MonoBehaviour, PlayerPrefs, plugins) | ◐ Beta | Not yet run in the Unity editor or on a device. |
 | C# library (`netstandard2.1`) | ◐ Beta | CI-checked with `dotnet test` against the shared vectors. |
 | OpenUPM | – Not yet | Add it from the git URL until it is listed. |
 
-● Live · ◐ Beta · ○ Planned · – Not yet · Opt-in: off until you switch it on. The same words as the [platform status](https://straitlink.in/platform-status/) page.
+● Live · ◐ Beta · ○ Planned · – Not yet. The same words as the [platform status](https://straitlink.in/platform-status/) page.
 
 ## Install
 
@@ -92,10 +92,8 @@ Unity **Window → Package Manager → + → Add package from git URL…**:
 https://github.com/strait-link/strait-sdk-unity.git?path=src#v0.9.8
 ```
 
-Or with [OpenUPM](https://openupm.com): `openupm add com.strait.sdk`.
+OpenUPM is coming later; it does not list the package yet, so `openupm add` fails today.
 <!-- /brand:install -->
-
-The OpenUPM listing is still pending; the git URL above works today.
 
 The package (folder `src/`) compiles into the `Strait.Sdk` assembly; everything is in
 namespace `Strait`. Package Manager → this package → *Samples* → **Quick start** imports a
@@ -108,7 +106,7 @@ build `src/Strait.Signature.csproj` and drop the DLL into `Assets/Plugins/`. A D
 outside Unity has no iOS clipboard (`IosStraitClipboard.Default` is null there), so for
 paste handoff pass your own `Clipboard`.
 
-**Publishable key:** Dashboard → Get started → Publishable key (`st_pub_live_…`). It is
+**Publishable key:** Your developer page → Keys → Your app key (`st_pub_live_…`). It is
 safe to put in your app. Never put your secret key (`st_live_…`) in an app.
 
 ## Contract coverage
@@ -135,6 +133,7 @@ safe to put in your app. Never put your secret key (`st_live_…`) in an app.
 | B16 | Every attributed open supplies the tap id: the `clickId` in the `/v1/resolve`, `/v1/match` and `/v1/referrer` replies is remembered (`ReplyClickId`) | ✓ |
 | B26 | Android: the install carries the raw Play referrer (`installReferrer`, 1..4096 chars, `StraitCore.InstallReferrerField`, vectors v12) on `/v1/referrer` and the `/v1/match` fallback; never on `CheckDeferred()` or while off. Strait keeps only the five `utm_*` tags; `gclid` and the rest are dropped on arrival, never stored | ✓ (the game supplies the referrer) |
 | B27 | `SetUserId(id)` after your sign-in, `SetUserId(null)` on sign-out: later `TrackEvent` bodies carry `userId` + `userIdHashed` (`StraitCore.UserIdField`, vectors v14), read when `TrackEvent` is called so a saved event keeps it; never on any other call. Emails and phone numbers are sent as SHA-256 hex, never raw; memory only, never logged; ignored while off and cleared by `SetEnabled(false)` | ✓ |
+| B28 | "Came back" notes: the install's own first open keeps its tap id once (`strait.installTap`, `StraitCore.InstallTapValue`; cleared at a first launch, never overwritten by later taps); on `Start` and `OnAppState("active")`, `StraitCore.ReturnNote` (vectors v17) sends at most one note on day 1, 7 and 30 after the install: `POST /v1/open {kind:"return", day, clickId, openId:"r<day>-<tap id>"}`, marked sent first, saved and retried like an open; nothing while off, and `SetEnabled(false)` deletes the install tap | ✓ (from 0.9.8) |
 | B17 | `screenWidth` is the portrait (shorter-side) width in any orientation: `StraitCore.PortraitScreenWidth(w, h)` | ✓ (the game supplies the size, see below) |
 | B18 | Only host + path (+ the first `utm_source`) of a reported URL go to `/v1/open` / `/v1/resolve` or into `strait.pendingOpens` (`StraitCore.ReportUrl`; older queued reports stripped on read); an expired remembered tap is deleted at `Start` and by `TrackEvent` (`StraitCore.StaleTap`); an empty `PublishableKey` or `Endpoint` throws `ArgumentException` | ✓ |
 | B19 | iPhone paste handoff, chosen in the Dashboard and read live from the `/v1/match` reply (`ios.pasteHandoff`): device matching first, then detect without a prompt, read only when a web URL is likely, `StraitCore.ParseHandoffUrl`, `POST /v1/handoff/claim`; `ClaimHandoff(text)` for a paste button | ✓ (C# core + client CI-tested; the native `StraitClipboard.mm` is not compiled in CI, see below) |
@@ -164,6 +163,13 @@ Navigation never waits for a report. The first launch of an install is marked as
 such, so dashboards can tell **new users** (installed and opened) from **existing
 users** (already had the game). The deferred check is only marked done once the
 server answered, so an offline first launch is retried on the next launch.
+
+**"Came back" notes (contract B28).** So the dashboard can show whether the people a campaign brought came back
+(D1 / D7 / D30), the SDK sends at most three tiny notes per install, ever: the first time the game starts or comes to
+the front on day 1, day 7 and day 30 after the install. Each note carries only the install's tap id (Strait's own
+random id for the tap that brought the install, which the SDK already keeps), the day number, the platform and the
+SDK version. No device id, no user id, no URL. Installs that no Strait link brought send nothing. Nothing is
+sent while switched off, and `SetEnabled(false)` deletes the stored install tap, so that install never sends a note again.
 
 ## Wire it into a game
 
@@ -260,6 +266,26 @@ An event that can't be sent (offline, 429 or a server error) is kept with the sa
 after the next report that gets through); `TrackEvent` then returns `false`, and `PendingOpenReports()`
 counts it. The tap id is chosen when you call, not at retry time. Refunds are not supported yet (contract B13a). Revenue you must trust (billing, payouts) belongs on your server with the secret key: the app's publishable key is public, so anyone who can guess an order id could send it first.
 
+### Opens from push notifications (`HandlePushOpen`, contract B32)
+
+Put a Strait link in your push data (for example `strait_link: https://<your-handle>.strait.link/cart?utm_source=push`)
+and, in your push plugin's "notification opened" callback, hand that link to Strait instead of opening it yourself:
+
+```csharp
+// Firebase Cloud Messaging for Unity shown; any push plugin works the same way.
+Firebase.Messaging.FirebaseMessaging.MessageReceived += (_, e) =>
+{
+    if (e.Message.NotificationOpened && e.Message.Data.TryGetValue("strait_link", out var link))
+        _ = StraitLinks.Client.HandlePushOpen(link, launched: !Application.isFocused);
+};
+```
+
+It routes like any link (your `OnLink` subscriber gets it, with `Route == LinkRoutes.Push`), and Strait records the
+open as a push open joined to the link's tap, so push campaigns show up in your dashboard next to every other link,
+and later `TrackEvent` revenue joins that tap. `launched: true` says the tap launched the game (it was closed). Call
+it for the notification's link only, not `HandleUrl` as well, or the open counts twice. Nothing is sent while
+switched off (the link still routes).
+
 ### Your user on events (`SetUserId`)
 
 ```csharp
@@ -286,7 +312,7 @@ characters are not sent (and clear the previous one). Anyone with your publishab
 ### Check your setup (doctor)
 
 Most "the link opens the browser, not my game" problems are setup: the game's package / bundle ID or its
-Android signing certificate isn't listed in step 2 of your developer page or Settings › Your app and website, or a secret key is in the game.
+Android signing certificate isn't listed in step 2 of your developer page, or a secret key is in the game.
 `Doctor()` checks your key, your endpoint and your link host's `/.well-known/assetlinks.json` (Android) or
 `/.well-known/apple-app-site-association` (iOS) against this game (contract B23). It makes one GET, never
 throws, logs each finding and returns a `DoctorReport`. Call it in debug builds only; it never runs by itself.
@@ -460,10 +486,9 @@ A page.link short link (`https://<x>.page.link/aBcD`) is then looked up like any
 People without your game still land on whatever Google serves. Tested in unit tests only, not yet on a real
 iPhone.
 
-### iPhone deferred links (opt-in): you choose the method (B19)
+### iPhone deferred links (off by default): you choose the method (B19)
 
-On iPhone there is no install referrer. **You choose, in the Dashboard (Settings → iPhone
-installs), how Strait finds the link after an install.** There are two switches, and any
+On iPhone there is no install referrer. **You choose, on your developer page (Health), how Strait finds the link after an install.** There are two switches, and any
 combination works:
 
 | Device matching | Paste handoff | What happens on the first launch after install |
@@ -597,19 +622,44 @@ public sealed class UnityWebRequestTransport : IStraitRetryAfterTransport
 
 ## User consent / opt-out
 
-If your game asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), call `await Client.SetEnabled(false)` until the person agrees: Strait then sends no open reports or events, does no install matching, and deletes reports waiting on the device. The choice is kept across launches in your `Storage` (use `PlayerPrefsStore`, not the in-memory default); `SetEnabled(true)` turns it back on (default: on) and `IsEnabled()` reads it. Call it before `Start` on a first launch so the deferred check waits for the answer; `SetEnabled(true)` then runs it.
+If your game asks for consent first (for example under India's DPDP Act or a GDPR consent flow in the EU), set `WaitForConsent = true` in the `StraitConfig` and call `await Client.SetEnabled(true)` when the player agrees (contract B31):
+
+```csharp
+Client = new StraitClient(new StraitConfig { /* … */ Storage = new PlayerPrefsStore(), WaitForConsent = true });
+await Client.Start(Application.absoluteURL);                  // nothing about the device is sent yet
+ConsentScreen.Answered += agreed => _ = Client.SetEnabled(agreed); // your consent screen; kept across launches
+```
+
+Until the answer, the SDK behaves exactly as switched off (below), and the first-launch install check waits: `SetEnabled(true)` runs it then, so a player who agrees on the first screen still gets the deferred link. The answer is stored, so later launches start with it, and `SetEnabled(false)` records a refusal or a withdrawal. Without `WaitForConsent` the SDK starts on, and you can call `await Client.SetEnabled(false)` yourself; while off Strait sends no open reports or events, does no install matching, and deletes reports waiting on the device (and the install tap behind the day 1 / 7 / 30 "came back" notes, which then never resume). The choice is kept across launches in your `Storage` (use `PlayerPrefsStore`, not the in-memory default); `SetEnabled(true)` turns it back on (default: on) and `IsEnabled()` reads it. Call it before `Start` on a first launch so the deferred check waits for the answer; `SetEnabled(true)` then runs it.
 Links that carry their own destination still open your screens. A Strait short link is looked up through the engine's `/v1/lookup`, which records nothing (no tap, no open, no tap id), so it still opens the right screen; only if that lookup fails (offline) does it come back `Matched = false, Reason = "disabled"`. Whether you need consent, and for what, is a question for your own legal advice.
+
+## Uninstall tracking (off by default)
+
+Strait can tell you which installs were removed, per link and campaign, through the `app.uninstalled` webhook. It is off until a workspace owner or admin turns it on with your own push keys (`PUT /v1/uninstall-tracking`: the Firebase service account for Android, the APNs `.p8` key for iPhone). Then pass the game's push token every launch and whenever it changes:
+
+```csharp
+// Firebase Unity SDK (Android: FCM token)
+Firebase.Messaging.FirebaseMessaging.TokenReceived += (_, e) => _ = strait.SetPushToken(e.Token);
+Firebase.Messaging.FirebaseMessaging.MessageReceived += (_, e) =>
+{
+    if (StraitCore.IsUninstallCheck(e.Message.Data)) return; // Strait's daily silent check: show nothing
+    // your own messages
+};
+// iPhone: the APNs device token in hex, e.g. from Unity Mobile Notifications' AuthorizationRequest.DeviceToken
+```
+
+The SDK sends the token at most once a day (or when it changes) with the install's tap, never while switched off; `SetEnabled(false)` asks Strait to forget it. Strait then sends one silent push a day (data key `strait_uninstall_check`, nothing shown); when Google or Apple answer that the app is gone, the webhook goes out. Expect a delay of one to several days.
 
 ## API summary
 
 - `StraitCore`: `BrowserScreenWidth`, `PortraitScreenWidth`, `DeviceClassForSize`, `DeviceClassForModel`, `SplitUrl`, `ParseStraitLink`, `ParseStraitClick`, `TakeClickId`,
-  `ClassifyUrl`, `NormalizeLinkHosts`, `ParseHandoffUrl`, `PruneOpenQueue`, `ShouldRetryReport`, `RetryDelayMs`, `NewOpenId`, `NewEventId`, `FirstLaunchState`, `UserIdField`
+  `ClassifyUrl`, `NormalizeLinkHosts`, `ParseHandoffUrl`, `PruneOpenQueue`, `ShouldRetryReport`, `RetryDelayMs`, `NewOpenId`, `NewEventId`, `FirstLaunchState`, `UserIdField`, `IsUninstallCheck`
   (pure, vector-tested; `OpenQueueMax = 100`, `OpenQueueMaxAgeMs` = 7 days, `UserIdMax = 128`).
   `AppStateTracker` (`ResumeWindowMs = 2000`, `TransientPauseMs = 1000`).
 - `StraitClient`: `Start(initialUrl)`, `HandleUrl(raw)`, `OnAppState(state[, nowMs])`,
   `event OnLink` (replays past events), `event OnLinkStart`, `Events`, `CheckDeferred()`
   (doesn't touch the once-per-install flag), `ReportFingerprint()`, `CompareFingerprint()`,
-  `TrackEvent(name, value, currency, linkId, clickId, eventId)`, `ClaimHandoff(text)`, `PendingOpenReports()`, `FlushOpenReports()`, `Doctor(appId, certSha256, log)`, `SetEnabled(enabled)`, `IsEnabled()`, `SetUserId(id)`, `Stop()`.
+  `TrackEvent(name, value, currency, linkId, clickId, eventId)`, `ClaimHandoff(text)`, `PendingOpenReports()`, `FlushOpenReports()`, `Doctor(appId, certSha256, log)`, `SetEnabled(enabled)`, `IsEnabled()`, `SetUserId(id)`, `SetPushToken(token)`, `Stop()`.
 - `Doctor`: `Findings(publishableKey, endpoint, platform, appId, certSha256, file)` (pure, B23) → `DoctorReport {Ok, Findings}` of `DoctorFinding {Id, Severity, Title, Fix}`.
 - `LinkEvent`: `Id, Kind, Route, AppState, Matched, Reason, RawUrl, Url, Path, Params, LinkId, Ms, At`.
   These are the React Native SDK's fields and wire values, minus `referralCode`.
@@ -632,7 +682,7 @@ Measured 25 Oct 2026 on 0.8.7.
 `purchase` event. Its `Packages/manifest.json` installs the SDK from this repo's `src/`.
 
 1. Copy `examples/unity/Assets/Resources/strait-config.example.json` to `strait-config.json` (git-ignored)
-   and set your publishable key (`st_pub_…`, Dashboard → Get started).
+   and set your publishable key (`st_pub_…`, your developer page → Keys).
 2. Open `examples/unity` in Unity Hub (2022.3), add the `StraitSample` component to a GameObject in your
    first scene.
 3. Player Settings: add the `straitsample` URL scheme, build to a phone and open `straitsample://product/42`.

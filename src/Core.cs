@@ -19,6 +19,8 @@ namespace Strait
         public const string Fingerprint = "fingerprint";
         /// <summary>iPhone clipboard boost: a Strait handoff link claimed exactly (contract B19).</summary>
         public const string Clipboard = "clipboard";
+        /// <summary>The game opened from a push notification that carried the link (<c>StraitClient.HandlePushOpen</c>, B32).</summary>
+        public const string Push = "push";
     }
 
     /// <summary>What the app was doing when a link arrived.</summary>
@@ -63,6 +65,18 @@ namespace Strait
         public bool ClearFlag { get; }
         /// <summary>Then write this to <c>strait.installTime</c> (null = leave it).</summary>
         public string? StoreInstallTime { get; }
+    }
+
+    /// <summary>The "came back" note due now (contract B28, <see cref="StraitCore.ReturnNote"/>).</summary>
+    public sealed class ReturnNoteResult
+    {
+        public ReturnNoteResult(int day, string clickId, string openId) { Day = day; ClickId = clickId; OpenId = openId; }
+        /// <summary>1, 7 or 30.</summary>
+        public int Day { get; }
+        /// <summary>The install's tap id, lower-case.</summary>
+        public string ClickId { get; }
+        /// <summary><c>r&lt;day&gt;-&lt;clickId&gt;</c>: a retry counts once.</summary>
+        public string OpenId { get; }
     }
 
     /// <summary>What <see cref="StraitClient.SetUserId"/> sends with later events (contract B27, <see cref="StraitCore.UserIdField"/>).</summary>
@@ -471,6 +485,92 @@ namespace Strait
             if (reply is string r && ClickIdRe.IsMatch(r)) return r.ToLowerInvariant();
             if (fallback != null && ClickIdRe.IsMatch(fallback)) return fallback.ToLowerInvariant();
             return null;
+        }
+
+        /// <summary>B28: the days after the install that send a "came back" note.</summary>
+        public static readonly int[] ReturnDays = { 1, 7, 30 };
+        /// <summary>A day in ms (B28).</summary>
+        public const long DayMs = 24L * 60 * 60 * 1000;
+
+        /// <summary>Storage value for the install's tap (key <c>strait.installTap</c>, B28): <c>{"clickId":…,"at":&lt;epoch ms&gt;,"sent":[…]}</c>.</summary>
+        public static string InstallTapValue(string clickId, double at, IEnumerable<int>? sent = null) =>
+            StraitJson.Serialize(new[]
+            {
+                new KeyValuePair<string, object?>("clickId", clickId.ToLowerInvariant()),
+                new KeyValuePair<string, object?>("at", at),
+                new KeyValuePair<string, object?>("sent", new List<int>(sent ?? Array.Empty<int>())),
+            });
+
+        /// <summary>
+        /// The "came back" note due now (contract B28), or null: the install tap (<paramref name="stored"/>, see
+        /// <see cref="InstallTapValue"/>) is readable, <c>day</c> = whole days since the install open is 1, 7 or 30, and
+        /// that day was not sent yet. At most three per install, ever.
+        /// </summary>
+        public static ReturnNoteResult? ReturnNote(string? stored, double now)
+        {
+            var tap = InstallTap(stored);
+            if (tap == null || now < tap.Value.At) return null;
+            double days = Math.Floor((now - tap.Value.At) / DayMs);
+            int day = days <= 30 ? (int)days : -1;
+            if (Array.IndexOf(ReturnDays, day) < 0 || tap.Value.Sent.Contains(day)) return null;
+            var id = tap.Value.ClickId.ToLowerInvariant();
+            return new ReturnNoteResult(day, id, "r" + day + "-" + id);
+        }
+
+        /// <summary>B33: storage value of the last push token sent (key <c>strait.pushToken</c>): <c>{"token":…,"at":…}</c>.</summary>
+        public static string PushTokenValue(string token, double at) =>
+            StraitJson.Serialize(new[] { new KeyValuePair<string, object?>("token", token), new KeyValuePair<string, object?>("at", at) });
+
+        /// <summary>
+        /// B33: whether <paramref name="token"/> should be sent at <paramref name="now"/>, and the token it replaces. Sent
+        /// when it differs from the last one sent, or that send is 24 hours old or more (at most one request a day).
+        /// </summary>
+        public static (bool Send, string? PreviousToken) PushTokenDue(string? stored, string token, double now)
+        {
+            Dictionary<string, object?>? last = null;
+            if (!string.IsNullOrEmpty(stored))
+            {
+                try { last = StraitJson.Parse(stored!) as Dictionary<string, object?>; }
+                catch (Exception) { last = null; }
+            }
+            string? lastToken = last != null && last.TryGetValue("token", out var t) && t is string ts && ts.Length > 0 ? ts : null;
+            double? at = last != null && last.TryGetValue("at", out var a) && a is double d && !double.IsNaN(d) && !double.IsInfinity(d) ? d : (double?)null;
+            if (lastToken != token) return (true, lastToken);
+            return (!at.HasValue || now < at.Value || now - at.Value >= DayMs, null);
+        }
+
+        /// <summary>B33: the install tap's id from <c>strait.installTap</c> (B28), or null.</summary>
+        public static string? InstallTapClickId(string? stored)
+        {
+            if (string.IsNullOrEmpty(stored)) return null;
+            try
+            {
+                return StraitJson.Parse(stored!) is Dictionary<string, object?> tap && tap.TryGetValue("clickId", out var c) && c is string id && ClickIdRe.IsMatch(id)
+                    ? id.ToLowerInvariant() : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>B33: the data key of the engine's daily silent push (uninstall tracking).</summary>
+        public const string UninstallCheckKey = "strait_uninstall_check";
+
+        /// <summary>B33: true for the daily uninstall-check silent message (its data): the game shows nothing for it.</summary>
+        public static bool IsUninstallCheck(IDictionary<string, string>? data) => data != null && data.ContainsKey(UninstallCheckKey);
+
+        /// <summary>The parsed install tap: a uuid tap id, a finite <c>at</c> &gt; 0, and the days sent (numbers only).</summary>
+        internal static (string ClickId, double At, List<int> Sent)? InstallTap(string? stored)
+        {
+            if (string.IsNullOrEmpty(stored)) return null;
+            object? parsed;
+            try { parsed = StraitJson.Parse(stored!); }
+            catch (Exception) { return null; }
+            if (!(parsed is Dictionary<string, object?> tap)) return null;
+            if (!tap.TryGetValue("clickId", out var c) || !(c is string clickId) || !ClickIdRe.IsMatch(clickId)) return null;
+            if (!tap.TryGetValue("at", out var a) || !(a is double at) || double.IsNaN(at) || double.IsInfinity(at) || at <= 0) return null;
+            var sent = new List<int>();
+            if (tap.TryGetValue("sent", out var s) && s is List<object?> list)
+                foreach (var d in list) if (d is double n && n == Math.Floor(n) && Math.Abs(n) < int.MaxValue) sent.Add((int)n);
+            return (clickId, at, sent);
         }
 
         /// <summary>Whether a failed report should be kept for retry: no answer (null), 429 or 5xx.</summary>
