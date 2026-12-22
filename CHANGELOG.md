@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.9 (22 Dec 2026)
+
+- `StraitClient.ScreenShown(name)` (contract B29, shared-spec ADR 0013): call it on the screen your router opened
+  for a link, within 30 s of the open. The SDK sends one note per link open (`POST /v1/open {kind: "screen",
+  screen, openId}` of the last direct or matched deferred open, kept in memory only), saved and retried like an
+  open report. Names: 1 to 64 of letters, digits and `_ . : / -`; anything else sends nothing. Nothing while
+  switched off or waiting for consent (`WaitForConsent`). Engines without it answer 400, which ends the note. The
+  note never goes ahead of its open: it waits while the open is being sent, and queues behind it when the open is
+  still queued offline (R1, shared-spec e14092e, b9ba8a2).
+- Conformance vectors v19 (`screenNote`, `SCREEN_WINDOW_MS`). The J15 update gate (`pendingUpdateLinkDue`,
+  `UPDATE_LINK_TTL_MS`) is not in the Unity SDK and is exempt in spec-pin.json.
+
 ## 0.9.8 (22 Dec 2026)
 
 - Docs: iPhone install matching is live (proven on a real iPhone 13, iOS 26.1, 22 Dec 2026) and stays off by
