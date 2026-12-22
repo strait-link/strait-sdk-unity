@@ -31,7 +31,7 @@ A tap opens the exact screen, and every link open and install is recorded in you
 `strait-sdk-unity` (C#)
 
 Deep links and deferred deep links for Unity games, part of [Strait](https://straitlink.in).
-Version **0.9.8**. It follows the Strait SDK contract like the React Native reference SDK,
+Version **0.9.9**. It follows the Strait SDK contract like the React Native reference SDK,
 except that `LinkEvent` has no `referralCode` yet (referrals are a preview, contract B21).
 
 The library is plain C# (`netstandard2.1`) with **no UnityEngine dependency**, so
@@ -89,7 +89,7 @@ Requires Unity 2021.2+ with **Api Compatibility Level = .NET Standard 2.1**.
 Unity **Window → Package Manager → + → Add package from git URL…**:
 
 ```text
-https://github.com/strait-link/strait-sdk-unity.git?path=src#v0.9.8
+https://github.com/strait-link/strait-sdk-unity.git?path=src#v0.9.9
 ```
 
 OpenUPM is coming later; it does not list the package yet, so `openupm add` fails today.
@@ -134,6 +134,7 @@ safe to put in your app. Never put your secret key (`st_live_…`) in an app.
 | B26 | Android: the install carries the raw Play referrer (`installReferrer`, 1..4096 chars, `StraitCore.InstallReferrerField`, vectors v12) on `/v1/referrer` and the `/v1/match` fallback; never on `CheckDeferred()` or while off. Strait keeps only the five `utm_*` tags; `gclid` and the rest are dropped on arrival, never stored | ✓ (the game supplies the referrer) |
 | B27 | `SetUserId(id)` after your sign-in, `SetUserId(null)` on sign-out: later `TrackEvent` bodies carry `userId` + `userIdHashed` (`StraitCore.UserIdField`, vectors v14), read when `TrackEvent` is called so a saved event keeps it; never on any other call. Emails and phone numbers are sent as SHA-256 hex, never raw; memory only, never logged; ignored while off and cleared by `SetEnabled(false)` | ✓ |
 | B28 | "Came back" notes: the install's own first open keeps its tap id once (`strait.installTap`, `StraitCore.InstallTapValue`; cleared at a first launch, never overwritten by later taps); on `Start` and `OnAppState("active")`, `StraitCore.ReturnNote` (vectors v17) sends at most one note on day 1, 7 and 30 after the install: `POST /v1/open {kind:"return", day, clickId, openId:"r<day>-<tap id>"}`, marked sent first, saved and retried like an open; nothing while off, and `SetEnabled(false)` deletes the install tap | ✓ (from 0.9.8) |
+| B29 | `ScreenShown(name)`: one `POST /v1/open {kind: "screen", screen, openId}` note for the last direct or matched deferred open, within 30 s (`StraitCore.ScreenNote`, vectors v19); memory only; saved and retried like an open; nothing while off or waiting for consent | ✓ |
 | B17 | `screenWidth` is the portrait (shorter-side) width in any orientation: `StraitCore.PortraitScreenWidth(w, h)` | ✓ (the game supplies the size, see below) |
 | B18 | Only host + path (+ the first `utm_source`) of a reported URL go to `/v1/open` / `/v1/resolve` or into `strait.pendingOpens` (`StraitCore.ReportUrl`; older queued reports stripped on read); an expired remembered tap is deleted at `Start` and by `TrackEvent` (`StraitCore.StaleTap`); an empty `PublishableKey` or `Endpoint` throws `ArgumentException` | ✓ |
 | B19 | iPhone paste handoff, chosen in the Dashboard and read live from the `/v1/match` reply (`ios.pasteHandoff`): device matching first, then detect without a prompt, read only when a web URL is likely, `StraitCore.ParseHandoffUrl`, `POST /v1/handoff/claim`; `ClaimHandoff(text)` for a paste button | ✓ (C# core + client CI-tested; the native `StraitClipboard.mm` is not compiled in CI, see below) |
@@ -285,6 +286,24 @@ open as a push open joined to the link's tap, so push campaigns show up in your 
 and later `TrackEvent` revenue joins that tap. `launched: true` says the tap launched the game (it was closed). Call
 it for the notification's link only, not `HandleUrl` as well, or the open counts twice. Nothing is sent while
 switched off (the link still routes).
+
+### Confirm the screen a link opened
+
+Strait can see that your game received a link, but not which screen your router then showed. Tell it, on the
+screen you opened for the link, within 30 seconds of the open:
+
+```csharp
+// in the product scene's script, after Route(e.Path, e.Params) loaded it
+void Start() => StraitLinks.Client?.ScreenShown("ProductScreen");
+```
+
+The SDK attaches the name to the last link open it reported (a direct link or a matched install) and sends it
+once (contract B29): a second call for the same open, a call more than 30 s later, or a call with no link open
+sends nothing. A name is 1 to 64 characters of letters, digits and `_ . : / -` (no spaces, nothing else, not
+trimmed); any other name sends nothing. Offline or busy, it is saved and retried like an open report, and it
+waits behind its open when that open is still queued offline or still being sent (never sent ahead of it). Nothing
+while Strait is switched off or waiting for consent. Never throws. The dashboard then shows the open reached
+that screen, not only the game.
 
 ### Your user on events (`SetUserId`)
 
@@ -659,7 +678,7 @@ The SDK sends the token at most once a day (or when it changes) with the install
 - `StraitClient`: `Start(initialUrl)`, `HandleUrl(raw)`, `OnAppState(state[, nowMs])`,
   `event OnLink` (replays past events), `event OnLinkStart`, `Events`, `CheckDeferred()`
   (doesn't touch the once-per-install flag), `ReportFingerprint()`, `CompareFingerprint()`,
-  `TrackEvent(name, value, currency, linkId, clickId, eventId)`, `ClaimHandoff(text)`, `PendingOpenReports()`, `FlushOpenReports()`, `Doctor(appId, certSha256, log)`, `SetEnabled(enabled)`, `IsEnabled()`, `SetUserId(id)`, `SetPushToken(token)`, `Stop()`.
+  `TrackEvent(name, value, currency, linkId, clickId, eventId)`, `ClaimHandoff(text)`, `PendingOpenReports()`, `FlushOpenReports()`, `Doctor(appId, certSha256, log)`, `SetEnabled(enabled)`, `IsEnabled()`, `SetUserId(id)`, `SetPushToken(token)`, `ScreenShown(name)`, `Stop()`.
 - `Doctor`: `Findings(publishableKey, endpoint, platform, appId, certSha256, file)` (pure, B23) → `DoctorReport {Ok, Findings}` of `DoctorFinding {Id, Severity, Title, Fix}`.
 - `LinkEvent`: `Id, Kind, Route, AppState, Matched, Reason, RawUrl, Url, Path, Params, LinkId, Ms, At`.
   These are the React Native SDK's fields and wire values, minus `referralCode`.
