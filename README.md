@@ -92,10 +92,8 @@ Unity **Window → Package Manager → + → Add package from git URL…**:
 https://github.com/strait-link/strait-sdk-unity.git?path=src#v0.9.7
 ```
 
-Or with [OpenUPM](https://openupm.com): `openupm add com.strait.sdk`.
+OpenUPM is coming later; it does not list the package yet, so `openupm add` fails today.
 <!-- /brand:install -->
-
-The OpenUPM listing is still pending; the git URL above works today.
 
 The package (folder `src/`) compiles into the `Strait.Sdk` assembly; everything is in
 namespace `Strait`. Package Manager → this package → *Samples* → **Quick start** imports a

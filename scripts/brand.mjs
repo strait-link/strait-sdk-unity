@@ -131,7 +131,7 @@ export function installBlock(id, version, extra = {}) {
         `${id.repoUrl}.git?path=src#v${version}`,
         '```',
         '',
-        `Or with [OpenUPM](https://openupm.com): \`openupm add ${id.name}\`.`,
+        'OpenUPM is coming later; it does not list the package yet, so `openupm add` fails today.',
       ].join('\n');
   }
 }
