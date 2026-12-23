@@ -31,7 +31,8 @@ int main(void) {
         char *lang = StraitDevice_Language(), *tz = StraitDevice_Timezone();
         printf("language %s, time zone %s\n", lang, tz);
         check(lang && strlen(lang) >= 2, "StraitDevice_Language is a BCP 47 tag");
-        check(tz && strchr(tz, '/') != NULL, "StraitDevice_Timezone is an IANA zone");
+        // IANA ids: "Asia/Kolkata", or "GMT" / "UTC" on a CI simulator.
+        check(tz && strlen(tz) >= 3 && strchr(tz, ' ') == NULL, "StraitDevice_Timezone is an IANA zone id");
         free(lang); free(tz); // IL2CPP frees returned strings with free(): they must come from malloc
         const char *(*volatile readText)(void) = &StraitClipboard_ReadText; // taken, not called
         check(readText != NULL, "StraitClipboard_ReadText links");
