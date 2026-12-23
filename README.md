@@ -75,7 +75,7 @@ curl -s https://<your-handle>.strait.link/v1/resolve -H 'Content-Type: applicati
 | Android: direct links and deferred links | ● Live |  |
 | iPhone links (Universal Links) | ● Live | The links themselves (Apple's Universal Links plus our association file) were proven on a real iPhone with the Swift reference app on 21 Oct 2026. This SDK's iOS glue is covered by unit tests and hasn't run on a real iPhone. The Unity glue itself is beta (row below). |
 | iPhone: install matching (deferred links) | ● Live, off by default | The match itself was proven on a real iPhone (iPhone 13, iOS 26.1) with the Swift reference app on 22 Dec 2026, and on iPhone simulators; this SDK's iOS glue is covered by unit tests. Off until the workspace owner switches it on in your developer page → Health: device matching, paste handoff, both or neither, read from Strait at runtime. iPhone matches are labelled Estimated. Where it stands: [iPhone status](https://straitlink.in/iphone-status/). |
-| Unity bridges in the package (`StraitUnity`: PlayerPrefs, device fields, install time, Play Install Referrer, lifecycle) | ◐ Beta | Compiled in CI for the editor, Android and iOS against Unity API stubs; not yet run in the Unity editor or on a device. |
+| Unity bridges in the package (`StraitUnity`: PlayerPrefs, device fields, install time, Play Install Referrer, lifecycle) | ◐ Beta | Compiled in CI for the editor, Android and iOS against Unity API stubs; the iOS plugins run on an iPhone simulator and every Android call is checked against `android.jar` (`scripts/native-check.sh`). Not yet run in the Unity editor or on a phone. |
 | C# library (`netstandard2.1`) | ◐ Beta | CI-checked with `dotnet test` against the shared vectors. |
 | OpenUPM | – Not yet | Add it from the git URL until it is listed. |
 
@@ -144,7 +144,7 @@ safe to put in your app. Never put your secret key (`st_live_…`) in an app.
 | B29 | `ScreenShown(name)`: one `POST /v1/open {kind: "screen", screen, openId}` note for the last direct or matched deferred open, within 30 s (`StraitCore.ScreenNote`, vectors v19); memory only; saved and retried like an open; nothing while off or waiting for consent | ✓ |
 | B17 | `screenWidth` is the portrait (shorter-side) width in any orientation: `StraitCore.PortraitScreenWidth(w, h)` | ✓ (`StraitUnity.Config` supplies the size) |
 | B18 | Only host + path (+ the first `utm_source`) of a reported URL go to `/v1/open` / `/v1/resolve` or into `strait.pendingOpens` (`StraitCore.ReportUrl`; older queued reports stripped on read); an expired remembered tap is deleted at `Start` and by `TrackEvent` (`StraitCore.StaleTap`); an empty `PublishableKey` or `Endpoint` throws `ArgumentException` | ✓ |
-| B19 | iPhone paste handoff, chosen in the Dashboard and read live from the `/v1/match` reply (`ios.pasteHandoff`): device matching first, then detect without a prompt, read only when a web URL is likely, `StraitCore.ParseHandoffUrl`, `POST /v1/handoff/claim`; `ClaimHandoff(text)` for a paste button | ✓ (C# core + client CI-tested; the native `StraitClipboard.mm` is not compiled in CI, see below) |
+| B19 | iPhone paste handoff, chosen in the Dashboard and read live from the `/v1/match` reply (`ios.pasteHandoff`): device matching first, then detect without a prompt, read only when a web URL is likely, `StraitCore.ParseHandoffUrl`, `POST /v1/handoff/claim`; `ClaimHandoff(text)` for a paste button | ✓ (C# core + client CI-tested; the native `StraitClipboard.mm` compiles in CI and its detect call runs on an iPhone simulator, `scripts/native-check.sh`; not run on a phone) |
 | B22 | Old Firebase page.link links: on a `*.page.link` link host, a short link → `/v1/resolve` (the engine matches the imported old host + code); a long link (`/?link=<http(s) URL>`) → its `link=` value is the destination, read on the device with no lookup (`StraitCore.PageLinkLongLink`) | ✓ (unit tests only, not on a device) |
 | B23 | `Doctor()` setup check: key, endpoint, and the link host's `assetlinks.json` / `apple-app-site-association` lists this game (`Application.identifier`) and, on Android, its signing certificate (`Doctor.Findings`, ids and wording from shared-spec ADR 0002); one GET, never throws, logs each finding | ✓ (unit tests + a live run against a real link host; not on a device) |
 
@@ -433,9 +433,9 @@ by `src/Plugins/iOS/StraitClipboard.mm`. You can pass your own `IStraitClipboard
 `await strait.ClaimHandoff(text)`; the player's tap on the system paste button is the
 consent, and the result arrives as a normal `OnLink` event.
 
-> ⚠️ `StraitClipboard.mm` and the `[DllImport("__Internal")]` wrapper have **not** been
-> compiled or run: this repository's CI is .NET only and nobody has built it in Xcode or
-> tried it on an iPhone yet. The C# logic around it (when to detect, read, claim or fall
+> ⚠️ `StraitClipboard.mm` compiles in CI for iPhone and the simulator and its detect call runs on
+> an iPhone simulator (`scripts/native-check.sh`), but the `[DllImport("__Internal")]` wrapper has
+> not run inside a Unity IL2CPP build or on an iPhone yet. The C# logic around it (when to detect, read, claim or fall
 > back) is unit-tested in CI with a clipboard spy, for all four Dashboard combinations,
 > including that the clipboard is never touched unless the engine says paste handoff is on.
 

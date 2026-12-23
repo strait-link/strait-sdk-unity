@@ -10,7 +10,10 @@
   referrer library is added by EDM4U from `Editor/StraitDependencies.xml` (or one `mainTemplate.gradle` line). Direct and
   deferred links now work with two calls instead of README code. The Quick start sample uses them (its
   `StraitDevice.cs` / `.mm` are gone). The C# client is unchanged and stays the one link engine. CI compiles the bridges
-  for the editor, Android and iOS against Unity API stubs; not yet run in the Unity editor or on a device.
+  for the editor, Android and iOS against Unity API stubs, and `scripts/native-check.sh` (CI job `native`) compiles the iOS
+  plugins for iPhone and the simulator, runs them on an iPhone simulator, and checks every Android class, method and
+  field the bridge calls by name against `android.jar` and Install Referrer 2.2. Not yet run in the Unity editor or on
+  a phone.
 
 ## 0.9.9 (22 Dec 2026)
 

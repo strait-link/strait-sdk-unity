@@ -22,3 +22,11 @@ jobs:
       - run: node scripts/spec-vectors.mjs
       - run: node scripts/unity-meta.mjs
       - run: node scripts/brand.mjs
+  native:
+    # GAP-19: the iOS plugins compile (iPhone + simulator) and run on an iPhone simulator; every Android class,
+    # method and field the bridge reaches by name exists with the type it asks for. No Unity editor or phone here.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: scripts/native-check.sh all

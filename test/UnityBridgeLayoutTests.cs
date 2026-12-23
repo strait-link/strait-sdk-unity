@@ -71,6 +71,21 @@ namespace Strait.Tests
         }
 
         [Fact]
+        public void EveryAndroidNameTheBridgeUsesIsCheckedByJniCheck()
+        {
+            // scripts/native-check.sh runs test/native/android/JniCheck.java against android.jar and Install Referrer
+            // 2.2; this keeps it in step: every string literal in StraitUnity.cs's Android blocks (class, method and
+            // field names) must appear in it, so a renamed or new JNI call can't skip the check.
+            var cs = Read("Unity", "StraitUnity.cs");
+            var java = File.ReadAllText(Path.Combine(Src, "..", "test", "native", "android", "JniCheck.java"));
+            var blocks = Regex.Matches(cs, @"#if UNITY_ANDROID && !UNITY_EDITOR\r?\n(.*?)\r?\n\s*#(?:elif|else|endif)", RegexOptions.Singleline);
+            Assert.True(blocks.Count >= 5, "Android blocks found: " + blocks.Count);
+            var names = blocks.SelectMany(b => Regex.Matches(b.Groups[1].Value, @"""([A-Za-z_][\w.$]*)""").Select(m => m.Groups[1].Value)).Distinct().ToList();
+            Assert.Contains("getInstallReferrer", names);
+            foreach (var name in names) Assert.True(java.Contains("\"" + name + "\""), name + " is not checked by JniCheck.java");
+        }
+
+        [Fact]
         public void CoreBuildLeavesTheBridgesToUnity()
         {
             var csproj = Read("Strait.Signature.csproj");

@@ -56,3 +56,29 @@ or on a device (no Unity licence on this machine): that run is the remaining pro
 ## Cost
 No runtime cost beyond the README code it replaces. Upgrade: games that copied the README code keep working (the
 names differ: `StraitUnity` / `StraitPlayerPrefsStore` vs the sample's global `StraitDevice` / `PlayerPrefsStore`).
+
+## Re-check, 23 Dec 2026 (lane W2-7): wrap the native SDKs instead?
+The W2-7 brief asked again to wrap `sdk-android` 0.10.9 (AAR + `AndroidJavaProxy`) and `StraitSDK` 0.11.10
+(Objective-C/Swift bridge + `DllImport`). Checked against the current code; option 3 stays:
+- `sdk-android` is a pure-JVM library: Intents, lifecycle, Install Referrer, storage and display metrics are all
+  injected through its `StraitConfig` (its README, "pure JVM"). A Unity wrap would still need every bridge in
+  `StraitUnity.cs`, plus a proxy for each event and call. It ships on JitPack only (no Maven Central yet), so EDM4U
+  would also need a custom repository line in every game.
+- `StraitSDK` is Swift Package only (no CocoaPods pod; `trunk.cocoapods.org` has none). Unity's Xcode export and
+  EDM4U take pods, not Swift packages, so every game would need a post-build step that edits the Xcode project.
+- The C# client already passes the same shared vectors as both native SDKs (conformance v19, 375 cases); wrapping
+  would add a second engine per platform without adding a behaviour.
+Revisit if a native SDK gains something the C# client cannot do in C# (for example a store sheet or App Clip), and
+then wrap only that call.
+
+## Native proof without a Unity editor (23 Dec 2026)
+`scripts/native-check.sh` (CI job `native`, macos-latest) proves what can be proven without Unity:
+- iOS: both plugins compile for iPhone and the simulator with ARC on and off at `-Werror`; every C# `DllImport` has
+  its symbol; `test/native/ios/Harness.mm` runs on an iPhone simulator and calls each function (iPhone 17 Pro:
+  402 pt, scale 3, `en-IN`, `Asia/Kolkata`; detect calls back on the main queue; strings freed with `free()`).
+- Android: `test/native/android/JniCheck.java` checks, by reflection, every class, method and field the bridge
+  reaches through `AndroidJavaClass` / `AndroidJavaObject` / `AndroidJavaProxy`, with the exact JNI types, against
+  `android.jar` (API 34) and Google's Install Referrer 2.2 (hash-pinned): 45 checks. A layout test fails if a string
+  in the bridge's Android blocks is missing from it.
+Still unproven: a Unity editor import (asmdef, `.meta`, EDM4U resolve), an IL2CPP player build, Unity's
+`UnityPlayer.currentActivity`, and a real tap on an Android phone and an iPhone.
