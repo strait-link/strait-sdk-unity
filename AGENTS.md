@@ -10,7 +10,7 @@ C# library for Unity 2021.2+ (Api Compatibility Level .NET Standard 2.1). The ga
 Unity → Window → Package Manager → + → Add package from git URL:
 
 ```text
-https://github.com/strait-link/strait-sdk-unity.git?path=src#v0.9.7
+https://github.com/strait-link/strait-sdk-unity.git?path=src#v0.9.9
 ```
 
 Keep `?path=src`. Android also needs `com.android.installreferrer:installreferrer:2.2` in Gradle (custom
@@ -18,28 +18,23 @@ Keep `?path=src`. Android also needs `com.android.installreferrer:installreferre
 
 ## Keys (the rule agents get wrong most)
 
-- **Publishable key** `st_pub_live_…` (Dashboard → Get started): goes in the app. It is the only key this SDK takes (`publishableKey`).
-- **Secret key** `st_live_…` (Dashboard → Settings → Secret keys): server only. Never put it in an app: anyone can extract it and change your links.
+- **Publishable key** `st_pub_live_…` (your developer page → Keys): goes in the app. It is the only key this SDK takes (`publishableKey`).
+- **Secret key** `st_live_…` (developer page → Keys): server only. Never put it in an app: anyone can extract it and change your links.
 - Never commit either key's real value to this repo, tests or examples. Use placeholders like `st_pub_live_…`.
 
 ## Receive links: the one pattern
 
 ```csharp
-Client = new StraitClient(new StraitConfig {
-    PublishableKey = "st_pub_live_…",          // never the secret key
-    Endpoint = "https://hilltop.strait.link",         // the workspace's link domain
-    Storage = new PlayerPrefsStore(),
-    Platform = /* "android" | "ios" | "other" */,
-    DeviceFields = StraitDevice.Collect,       // browser-equivalent values; not Screen.width
-    InstallReferrer = Application.platform == RuntimePlatform.Android ? PlayReferrer.Get : null,
-});
+Client = new StraitClient(StraitUnity.Config(
+    "st_pub_live_…",                           // never the secret key
+    "https://hilltop.strait.link"));           // the workspace's link domain
 Client.OnLink += e => { if (e.Matched) Route(e.Path, e.Params); };    // past events replay
-Application.deepLinkActivated += url => _ = Client.HandleUrl(url);     // while running
-await Client.Start(Application.absoluteURL);                           // launch link + deferred check
+await StraitUnity.Connect(Client);             // launch link, links while running, lifecycle, deferred check
 ```
 
-Forward `OnApplicationPause` / `OnApplicationFocus` to `Client.OnAppState(...)`. On WebGL set
-`Transport = new UnityWebRequestTransport()`.
+`StraitUnity.Config` wires PlayerPrefs storage, the platform, device fields, phone/tablet, install time and the Android
+Play Install Referrer (`src/Unity/StraitUnity.cs`); don't hand-write them. Change a field on the returned config before
+creating the client. On WebGL set `Transport = new UnityWebRequestTransport()`.
 
 Conversions: `await Client.TrackEvent("purchase", value: 4.99, currency: "USD", eventId: order.Id)` attaches the tap id
 automatically. Your user: `Client.SetUserId(user.Id)` after sign-in, `Client.SetUserId(null)` on sign-out; later events
@@ -79,8 +74,8 @@ adb shell pm get-app-links <package.name>
 3. Tap a link from WhatsApp or Gmail on a real phone: the app opens on the right screen and `OnLink` fires
    with `e.Matched == true`. The tap and the open appear in Dashboard → Analytics.
 4. Deferred (Android): install from a Google Play internal-testing build, tap the link before installing, open
-   the app: `OnLink` fires with `e.Kind == "deferred"`, `e.Route == "install_referrer"`. iPhone links are live; iPhone install matching is opt-in and an Estimated match: the customer picks device matching and/or paste handoff in
-   Dashboard → Settings → iPhone installs (device matching is off by default for new workspaces).
+   the app: `OnLink` fires with `e.Kind == "deferred"`, `e.Route == "install_referrer"`. iPhone links are live; iPhone install matching is live, off by default, and an Estimated match: the customer picks device matching and/or paste handoff in
+   your developer page → Health (device matching is off by default for new workspaces).
 
 If links open the browser: a missing SHA-256 (most often the Play App Signing key from Play Console → App
 integrity), a typo in the host, or the app was installed before the files were right (reinstall). See
@@ -98,7 +93,7 @@ https://straitlink.in/docs/troubleshooting/.
   headers `X-Strait-*`. Don't rename them.
 - Brand: Strait (the company name is never spelt "Straight"). "Straight" and "Stamped" name the two halves of
   the product (the tap goes straight to the exact screen; every tap is recorded); the tagline is "Straight to the screen. On the record." Don't write superlatives ("best", "cheapest") or speed / match-rate numbers in
-  docs or comments. iPhone links are live (proven on a real iPhone with the Swift reference app; this SDK's iOS glue is unit-tested and hasn't run on a real iPhone); iPhone install matching is opt-in and an Estimated match.
+  docs or comments. iPhone links are live (proven on a real iPhone with the Swift reference app; this SDK's iOS glue is unit-tested and hasn't run on a real iPhone); iPhone install matching is live (proven on a real iPhone with the Swift reference app, 22 Dec 2026), off by default (the workspace owner switches it on), and an Estimated match. Never call it beta, experimental or opt-in; link https://straitlink.in/iphone-status/ instead of a match rate.
 
 ## More
 

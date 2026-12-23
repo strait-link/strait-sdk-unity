@@ -19,6 +19,8 @@ namespace Strait
         public const string Fingerprint = "fingerprint";
         /// <summary>iPhone clipboard boost: a Strait handoff link claimed exactly (contract B19).</summary>
         public const string Clipboard = "clipboard";
+        /// <summary>The game opened from a push notification that carried the link (<c>StraitClient.HandlePushOpen</c>, B32).</summary>
+        public const string Push = "push";
     }
 
     /// <summary>What the app was doing when a link arrived.</summary>
@@ -85,6 +87,22 @@ namespace Strait
         public string UserId { get; }
         /// <summary>True when <see cref="UserId"/> is a hash.</summary>
         public bool UserIdHashed { get; }
+    }
+
+    /// <summary>B29: the last link open the client reported, kept in memory only.</summary>
+    internal sealed class LinkOpenMark
+    {
+        public LinkOpenMark(string openId, long at) { OpenId = openId; At = at; }
+        public string OpenId { get; }
+        public long At { get; }
+    }
+
+    /// <summary>B29: what a <c>ScreenShown</c> call sends.</summary>
+    internal sealed class ScreenNoteResult
+    {
+        public ScreenNoteResult(string openId, string screen) { OpenId = openId; Screen = screen; }
+        public string OpenId { get; }
+        public string Screen { get; }
     }
 
     /// <summary>
@@ -432,6 +450,23 @@ namespace Strait
             return recent.Count > OpenQueueMax ? recent.GetRange(recent.Count - OpenQueueMax, OpenQueueMax) : recent;
         }
 
+        /// <summary>B29: how long after a link open the game can confirm the screen it opened.</summary>
+        public const long ScreenWindowMs = 30_000;
+
+        /// <summary>
+        /// The screen note for the last link open (contract B29), or null: <paramref name="name"/> is 1-64 of
+        /// <c>A-Z a-z 0-9 _ . : / -</c> exactly (no trimming), <paramref name="last"/> has a non-empty openId, and
+        /// <paramref name="now"/> is 0 to <see cref="ScreenWindowMs"/> after it.
+        /// </summary>
+        internal static ScreenNoteResult? ScreenNote(string? name, LinkOpenMark? last, long now)
+        {
+            if (name == null || name.Length < 1 || name.Length > 64 || last == null || string.IsNullOrEmpty(last.OpenId)) return null;
+            foreach (var ch in name)
+                if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || "_.:/-".IndexOf(ch) >= 0)) return null;
+            long age = now - last.At;
+            return age >= 0 && age <= ScreenWindowMs ? new ScreenNoteResult(last.OpenId, name) : null;
+        }
+
         /// <summary>Conversion events carry the tap id of the most recent attributed link open for this long (7 days, contract B15).</summary>
         public const long AttributionWindowMs = 7L * 24 * 60 * 60 * 1000;
 
@@ -514,6 +549,46 @@ namespace Strait
             var id = tap.Value.ClickId.ToLowerInvariant();
             return new ReturnNoteResult(day, id, "r" + day + "-" + id);
         }
+
+        /// <summary>B33: storage value of the last push token sent (key <c>strait.pushToken</c>): <c>{"token":…,"at":…}</c>.</summary>
+        public static string PushTokenValue(string token, double at) =>
+            StraitJson.Serialize(new[] { new KeyValuePair<string, object?>("token", token), new KeyValuePair<string, object?>("at", at) });
+
+        /// <summary>
+        /// B33: whether <paramref name="token"/> should be sent at <paramref name="now"/>, and the token it replaces. Sent
+        /// when it differs from the last one sent, or that send is 24 hours old or more (at most one request a day).
+        /// </summary>
+        public static (bool Send, string? PreviousToken) PushTokenDue(string? stored, string token, double now)
+        {
+            Dictionary<string, object?>? last = null;
+            if (!string.IsNullOrEmpty(stored))
+            {
+                try { last = StraitJson.Parse(stored!) as Dictionary<string, object?>; }
+                catch (Exception) { last = null; }
+            }
+            string? lastToken = last != null && last.TryGetValue("token", out var t) && t is string ts && ts.Length > 0 ? ts : null;
+            double? at = last != null && last.TryGetValue("at", out var a) && a is double d && !double.IsNaN(d) && !double.IsInfinity(d) ? d : (double?)null;
+            if (lastToken != token) return (true, lastToken);
+            return (!at.HasValue || now < at.Value || now - at.Value >= DayMs, null);
+        }
+
+        /// <summary>B33: the install tap's id from <c>strait.installTap</c> (B28), or null.</summary>
+        public static string? InstallTapClickId(string? stored)
+        {
+            if (string.IsNullOrEmpty(stored)) return null;
+            try
+            {
+                return StraitJson.Parse(stored!) is Dictionary<string, object?> tap && tap.TryGetValue("clickId", out var c) && c is string id && ClickIdRe.IsMatch(id)
+                    ? id.ToLowerInvariant() : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        /// <summary>B33: the data key of the engine's daily silent push (uninstall tracking).</summary>
+        public const string UninstallCheckKey = "strait_uninstall_check";
+
+        /// <summary>B33: true for the daily uninstall-check silent message (its data): the game shows nothing for it.</summary>
+        public static bool IsUninstallCheck(IDictionary<string, string>? data) => data != null && data.ContainsKey(UninstallCheckKey);
 
         /// <summary>The parsed install tap: a uuid tap id, a finite <c>at</c> &gt; 0, and the days sent (numbers only).</summary>
         internal static (string ClickId, double At, List<int> Sent)? InstallTap(string? stored)

@@ -166,6 +166,13 @@ namespace Strait
         /// Default: none (the flag alone, as before).
         /// </summary>
         public Func<long?>? InstallTime { get; set; }
+
+        /// <summary>
+        /// Consent first (contract B31, shared-spec ADR 0015): true = no answer stored yet reads as off, so nothing
+        /// about the device or the player is sent until the game calls <c>SetEnabled(true)</c> after the player agreed
+        /// (DPDP / GDPR). The answer is kept in <see cref="Storage"/>. Default false: on until <c>SetEnabled(false)</c>.
+        /// </summary>
+        public bool WaitForConsent { get; set; }
     }
 
     /// <summary>One event type for every link case (B9). Wire-identical to the React Native SDK's LinkEvent.</summary>
@@ -175,7 +182,7 @@ namespace Strait
         public string Id { get; internal set; } = "";
         /// <summary>"direct" = opened by a link; "deferred" = link tapped before install.</summary>
         public string Kind { get; internal set; } = "";
-        /// <summary>app_link · custom_scheme · install_referrer · fingerprint · clipboard (<see cref="LinkRoutes"/>).</summary>
+        /// <summary>app_link · custom_scheme · install_referrer · fingerprint · clipboard · push (<see cref="LinkRoutes"/>).</summary>
         public string Route { get; internal set; } = "";
         /// <summary>closed · background · foreground (<see cref="LinkAppStates"/>).</summary>
         public string AppState { get; internal set; } = "";
@@ -216,7 +223,7 @@ namespace Strait
     public sealed class StraitClient
     {
         /// <summary>This SDK's version (equals package.json; a test checks it).</summary>
-        public const string SdkVersion = "0.9.7";
+        public const string SdkVersion = "0.9.9";
         /// <summary>
         /// <c>sdkVersion</c> on every call that records an app open or install (contract B25, shared-spec ADR 0007):
         /// the SDK names itself, so the engine can tell which SDK and version an app runs. Never on /v1/event or /v1/lookup.
@@ -236,6 +243,8 @@ namespace Strait
         /// the install's own first open, never by later taps; feeds the day 1 / 7 / 30 "came back" notes.
         /// </summary>
         public const string InstallTapKey = "strait.installTap";
+        /// <summary>Storage key of the last push token sent for uninstall tracking (contract B33): <c>{"token":…,"at":…}</c>.</summary>
+        public const string PushTokenKey = "strait.pushToken";
 
         private readonly StraitConfig _config;
         private readonly string _base;
@@ -271,6 +280,10 @@ namespace Strait
         private int _deferredDue;
         /// <summary>B27: <see cref="SetUserId"/>'s value, in memory only (guarded by _gate), already hashed when it was an email or phone.</summary>
         private UserIdFieldResult? _userId;
+        /// <summary>B29: the last link open reported (direct, or the install's matched deferred open). In memory only (guarded by _gate); a screen note clears it.</summary>
+        private LinkOpenMark? _lastLinkOpen;
+        /// <summary>B29 (ADR 0013): opens whose send waits for the engine's answer, by openId (guarded by _gate).</summary>
+        private readonly Dictionary<string, Task> _openSends = new Dictionary<string, Task>();
 
         public StraitClient(StraitConfig config)
         {
@@ -400,6 +413,19 @@ namespace Strait
         }
 
         /// <summary>
+        /// The player tapped a push notification that carries a link (contract B32): call this from your push
+        /// plugin's "notification opened" callback with that link (a Strait short link, or any link your game routes),
+        /// instead of opening it. It routes like any link (<c>OnLink</c>) and Strait records the open with route
+        /// <c>push</c>, joined to the link's tap. <paramref name="launched"/>: the tap launched the game (it was closed).
+        /// Returns null after <see cref="Stop"/>.
+        /// </summary>
+        public async Task<LinkEvent?> HandlePushOpen(string url, bool launched = false)
+        {
+            if (_stopped) return null;
+            return await HandleUrlInternal(url, launched ? LinkAppStates.Closed : _tracker.Classify(Now()), push: true);
+        }
+
+        /// <summary>
         /// Feed lifecycle changes: "active", "background" or "inactive" (<see cref="AppLifecycle"/>).
         /// Becoming active also sends any saved open reports (and a due "came back" note, B28).
         /// </summary>
@@ -517,15 +543,22 @@ namespace Strait
         /// </summary>
         public async Task SetEnabled(bool enabled)
         {
+            // B33: read before the switch flips, so the engine can be asked to forget this phone's push token.
+            string? pushed = null;
+            if (!enabled && await IsEnabled())
+            {
+                try { pushed = await _storage.GetItemAsync(PushTokenKey); } catch { pushed = null; }
+            }
             lock (_gate)
             {
                 _enabled = enabled;
-                if (!enabled) _userId = null;
+                if (!enabled) { _userId = null; _lastLinkOpen = null; }
             }
             try { await _storage.SetItemAsync(EnabledKey, enabled ? "1" : "0"); }
             catch { /* best effort: this launch still honours it */ }
             if (!enabled)
             {
+                if (!string.IsNullOrEmpty(pushed)) await ForgetPushToken(pushed!);
                 // Opting out also deletes what was saved to send later.
                 await Serial(async () => { await WriteQueue(new List<Dictionary<string, object?>>()); return true; });
                 Task tap;
@@ -579,13 +612,135 @@ namespace Strait
             catch { /* IsEnabled never throws */ }
         }
 
+        /// <summary>
+        /// Uninstall tracking (contract B33, off until your workspace turns it on): pass the game's push token every launch
+        /// and whenever it changes. Android: the FCM registration token (Firebase Unity SDK <c>FirebaseMessaging.GetTokenAsync()</c>
+        /// / <c>TokenReceived</c>); iPhone: the APNs device token in hex (Unity's <c>NotificationServices.deviceToken</c> or
+        /// Mobile Notifications' <c>iOSNotificationCenter</c> device token). Sent at most once a day or when it changes,
+        /// with the install's tap, never while switched off. Strait then sends one silent push a day: check it with
+        /// <see cref="StraitCore.IsUninstallCheck"/> and show nothing for it. Never throws.
+        /// </summary>
+        public async Task SetPushToken(string token)
+        {
+            try
+            {
+                token = (token ?? "").Trim();
+                var platform = _config.Platform;
+                if (token.Length == 0 || (platform != "ios" && platform != "android") || !await IsEnabled()) return;
+                long now = Now();
+                string? stored = null, tap = null;
+                try { stored = await _storage.GetItemAsync(PushTokenKey); tap = await _storage.GetItemAsync(InstallTapKey); } catch { /* as unset */ }
+                var due = StraitCore.PushTokenDue(stored, token, now);
+                if (!due.Send) return;
+                var body = new List<KeyValuePair<string, object?>> { Kv("publishableKey", _config.PublishableKey), Kv("platform", platform), Kv("token", token) };
+                if (due.PreviousToken != null) body.Add(Kv("previousToken", due.PreviousToken));
+                var clickId = StraitCore.InstallTapClickId(tap);
+                if (clickId != null) body.Add(Kv("clickId", clickId));
+                body.Add(Kv("sdkVersion", WireSdkVersion));
+                var r = await Call("POST", "/v1/push-token", body);
+                // Kept only after the engine took it (and only while still on); a failure retries at the next call.
+                if (r.Ok && !SwitchedOff()) await _storage.SetItemAsync(PushTokenKey, StraitCore.PushTokenValue(token, now));
+            }
+            catch { /* never throws; the next call retries */ }
+        }
+
+        /// <summary>B33: switching off asks the engine to delete the push token (once, best effort) and forgets it here.</summary>
+        private async Task ForgetPushToken(string stored)
+        {
+            try
+            {
+                var platform = _config.Platform;
+                if (StraitJson.Parse(stored) is Dictionary<string, object?> v && v.TryGetValue("token", out var t) && t is string token && token.Length > 0
+                    && (platform == "ios" || platform == "android"))
+                {
+                    // lookupOnly: the one call that may leave while switching off (it deletes, records nothing).
+                    await Call("POST", "/v1/push-token", new List<KeyValuePair<string, object?>>
+                    {
+                        Kv("publishableKey", _config.PublishableKey), Kv("platform", platform), Kv("token", token), Kv("forget", true),
+                    }, lookupOnly: true);
+                }
+            }
+            catch { /* best effort */ }
+            try { await _storage.SetItemAsync(PushTokenKey, ""); } catch { /* best effort */ }
+        }
+
+        /// <summary>
+        /// Contract B29: call it on the screen your router opened for a link, within 30 s of the open, e.g.
+        /// <c>Strait.ScreenShown("ProductScreen")</c>. One note per link open (the first call wins); a name is 1-64 of
+        /// letters, digits and <c>_ . : / -</c>, anything else sends nothing. Nothing while switched off or waiting for
+        /// consent. Offline or busy, it is saved and retried like an open report. Never throws.
+        /// </summary>
+        public void ScreenShown(string name)
+        {
+            try
+            {
+                long now = Now();
+                ScreenNoteResult? note;
+                lock (_gate)
+                {
+                    if (_enabled != true) return; // off, waiting for consent, or not started (no link open yet)
+                    note = StraitCore.ScreenNote(name, _lastLinkOpen, now);
+                    if (note != null) _lastLinkOpen = null; // one note per open
+                }
+                if (note == null) return;
+                _ = ReportScreen(new Dictionary<string, object?>
+                {
+                    ["type"] = "screen", ["openId"] = note.OpenId, ["kind"] = "screen", ["screen"] = note.Screen,
+                    ["platform"] = _config.Platform, ["at"] = now, ["sdkVersion"] = WireSdkVersion,
+                }, note.OpenId);
+            }
+            catch { /* never throws */ }
+        }
+
+        /// <summary>
+        /// Never ahead of its open: while the open's send is in flight the note waits for its answer, and while the
+        /// open waits in the queue (offline) the note waits behind it. Never throws.
+        /// </summary>
+        private async Task ReportScreen(Dictionary<string, object?> note, string openId)
+        {
+            try
+            {
+                while (true)
+                {
+                    Task? sending;
+                    lock (_gate) _openSends.TryGetValue(openId, out sending);
+                    if (sending == null) break;
+                    await sending;
+                }
+                var behind = await Serial(async () =>
+                {
+                    var q = await ReadQueue();
+                    if (!HoldsOpen(q, openId)) return false;
+                    if (await IsEnabled()) { q.Add(note); await WriteQueue(Prune(q)); }
+                    return true;
+                });
+                if (!behind && await IsEnabled()) await Report(note);
+            }
+            catch { /* never throw */ }
+        }
+
+        /// <summary>B29: marks an open's send as in flight; call the result once it is answered (and queued if it failed).</summary>
+        private Action OpenSending(string id)
+        {
+            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_gate) _openSends[id] = done.Task;
+            return () =>
+            {
+                lock (_gate) if (_openSends.TryGetValue(id, out var t) && t == done.Task) _openSends.Remove(id);
+                done.TrySetResult(true);
+            };
+        }
+
         /// <summary>Known to be off right now (no storage read; for synchronous checks such as the clipboard skip).</summary>
         private bool SwitchedOff()
         {
             lock (_gate) return _enabled == false;
         }
 
-        /// <summary>The opt-out switch's current value (see <see cref="SetEnabled"/>). Unreadable storage = on.</summary>
+        /// <summary>
+        /// The opt-out switch's current value (see <see cref="SetEnabled"/>). Nothing stored (or unreadable storage) =
+        /// the default: on, or off until consent with <see cref="StraitConfig.WaitForConsent"/> (B31).
+        /// </summary>
         public async Task<bool> IsEnabled()
         {
             bool? known;
@@ -594,7 +749,7 @@ namespace Strait
             string? v;
             try { v = await _storage.GetItemAsync(EnabledKey); }
             catch { v = null; }
-            lock (_gate) return _enabled ??= v != "0";
+            lock (_gate) return _enabled ??= v == null ? !_config.WaitForConsent : v != "0";
         }
 
         // ------------------------------------------------------------------ fingerprint + events
@@ -727,15 +882,17 @@ namespace Strait
             try { return _now(); } catch { return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(); }
         }
 
-        private async Task<LinkEvent> HandleUrlInternal(string raw, string appState, bool firstLaunch = false)
+        private async Task<LinkEvent> HandleUrlInternal(string raw, string appState, bool firstLaunch = false, bool push = false)
         {
             _directArrived = true;
+            // B32: an open from a push notification keeps the route "push" wherever the OS route would go.
+            var linkRoute = push ? LinkRoutes.Push : LinkRoutes.AppLink;
             long t0 = Now();
             var id = StraitCore.NewOpenId(t0);
             var platform = _config.Platform;
             bool on = await IsEnabled();
             Announce(new LinkStart { Id = id, Kind = "direct", AppState = appState, RawUrl = raw, At = t0 });
-            var ev = new LinkEvent { Id = id, Kind = "direct", Route = LinkRoutes.AppLink, AppState = appState, RawUrl = raw, At = t0 };
+            var ev = new LinkEvent { Id = id, Kind = "direct", Route = linkRoute, AppState = appState, RawUrl = raw, At = t0 };
             try
             {
                 var c = StraitCore.ClassifyUrl(raw, _linkHosts);
@@ -754,7 +911,9 @@ namespace Strait
                     // recorded it, and anything short of that is retried via /v1/open.
                     // B18: only host + path (+ utm_source) leave the device or reach storage.
                     var reportedUrl = StraitCore.ReportUrl(raw);
-                    var report = NewReport(id, "direct", LinkRoutes.AppLink, appState, platform, reportedUrl, null, false, firstLaunch, t0);
+                    var report = NewReport(id, "direct", linkRoute, appState, platform, reportedUrl, null, false, firstLaunch, t0);
+                    lock (_gate) _lastLinkOpen = new LinkOpenMark(id, t0);
+                    var answered = OpenSending(id);
                     try
                     {
                         var res = await Call("POST", "/v1/resolve", new List<KeyValuePair<string, object?>>
@@ -766,6 +925,7 @@ namespace Strait
                             Kv("appState", appState),
                             Kv("firstLaunch", firstLaunch),
                             Kv("at", t0),
+                            Kv("route", push ? LinkRoutes.Push : null), // null = omitted (app_link)
                             Kv("deviceClass", DeviceClassValue()),
                             Kv("sdkVersion", WireSdkVersion),
                         });
@@ -795,13 +955,16 @@ namespace Strait
                             _ = Enqueue(report);
                         }
                     }
+                    finally { answered(); }
                 }
                 else
                 {
                     if (on && c.ClickId != null) NoteTap(c.ClickId, t0, firstLaunch);
                     // Navigation never waits for the report.
-                    if (on) _ = Report(NewReport(id, "direct", c.Route, appState, platform, StraitCore.ReportUrl(c.Url), c.ClickId, true, firstLaunch, t0));
-                    ev.Route = c.Route;
+                    var route = push ? LinkRoutes.Push : c.Route;
+                    if (on) lock (_gate) _lastLinkOpen = new LinkOpenMark(id, t0);
+                    if (on) _ = Report(NewReport(id, "direct", route, appState, platform, StraitCore.ReportUrl(c.Url), c.ClickId, true, firstLaunch, t0));
+                    ev.Route = route;
                     ev.Matched = true;
                     ev.Url = c.Url;
                     ev.Path = c.Path;
@@ -974,6 +1137,7 @@ namespace Strait
             // not delivered: it would pull the app off that link's screen to a stale pre-install
             // destination. The engine has still counted (and attributed) the install.
             if (Quiet()) return ev;
+            if (record && ev.Matched) lock (_gate) _lastLinkOpen = new LinkOpenMark(id, t0); // B29: the install's own link open
             return Emit(ev);
         }
 
@@ -1092,6 +1256,15 @@ namespace Strait
 
         private static bool IsEvent(Dictionary<string, object?> r) => r.TryGetValue("type", out var t) && t as string == "event";
         private static bool IsReturn(Dictionary<string, object?> r) => r.TryGetValue("type", out var t) && t as string == "return";
+        private static bool IsScreen(Dictionary<string, object?> r) => r.TryGetValue("type", out var t) && t as string == "screen";
+
+        /// <summary>B29: the queue still holds the open (any entry but a screen note) with this openId.</summary>
+        private static bool HoldsOpen(List<Dictionary<string, object?>> q, object? openId)
+        {
+            foreach (var r in q)
+                if (!IsScreen(r) && r.TryGetValue("openId", out var id) && id is string s && s == openId as string) return true;
+            return false;
+        }
 
         /// <summary>
         /// POST /v1/open (or /v1/event for a saved event, B13a); the HTTP status, or null when there was no answer.
@@ -1111,6 +1284,12 @@ namespace Strait
                 else if (IsReturn(report))
                 {
                     // B28: nothing but the note (no device class).
+                    foreach (var kv in report) if (kv.Key != "publishableKey" && kv.Key != "type") body.Add(kv);
+                    res = await Call("POST", "/v1/open", body);
+                }
+                else if (IsScreen(report))
+                {
+                    // B29: nothing but the note, no device class.
                     foreach (var kv in report) if (kv.Key != "publishableKey" && kv.Key != "type") body.Add(kv);
                     res = await Call("POST", "/v1/open", body);
                 }
@@ -1136,6 +1315,8 @@ namespace Strait
         private async Task<int?> Report(Dictionary<string, object?> report)
         {
             int? status = null;
+            var answered = !IsEvent(report) && !IsScreen(report) && report.TryGetValue("openId", out var oid) && oid is string id
+                ? OpenSending(id) : null;
             try
             {
                 status = await SendReport(report);
@@ -1143,6 +1324,7 @@ namespace Strait
                 else _ = Flush(); // the network works: send anything saved earlier
             }
             catch { /* never throw */ }
+            finally { answered?.Invoke(); }
             return status;
         }
 
@@ -1170,10 +1352,15 @@ namespace Strait
                     lock (_gate) if (Now() < _holdUntil) return true; // C1: the server asked us to wait
                     var keep = new List<Dictionary<string, object?>>();
                     bool stop = false;
-                    foreach (var rep in Prune(await ReadQueue()))
+                    var queue = Prune(await ReadQueue());
+                    for (int i = 0; i < queue.Count; i++)
                     {
+                        var rep = queue[i];
                         // Once one gets no answer, a 429 or a 5xx, keep the rest for later.
-                        if (stop) { keep.Add(rep); continue; }
+                        // B29: a screen note waits while its open is still queued.
+                        if (stop || (IsScreen(rep) && rep.TryGetValue("openId", out var oid)
+                                && (HoldsOpen(keep, oid) || HoldsOpen(queue.GetRange(i + 1, queue.Count - i - 1), oid))))
+                        { keep.Add(rep); continue; }
                         stop = StraitCore.ShouldRetryReport(await SendReport(rep));
                         if (stop) keep.Add(rep);
                     }

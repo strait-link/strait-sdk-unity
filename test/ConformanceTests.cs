@@ -27,9 +27,9 @@ namespace Strait.Tests
         public void VectorFileHasEverySection()
         {
             var v = Vectors();
-            Assert.Equal(17, v.GetProperty("version").GetInt32());
+            Assert.Equal(19, v.GetProperty("version").GetInt32());
             foreach (var section in new[] { "screenWidth", "portraitScreenWidth", "splitUrl", "referrer", "referrerClick", "takeClickId", "classify",
-                         "linkHosts", "appState", "openQueue", "retry", "eventClickId", "replyClickId", "reportUrl", "staleTap", "parseHandoffUrl", "deviceClass", "firstLaunchState", "retryDelay", "installReferrer", "userId", "returnNote" })
+                         "linkHosts", "appState", "openQueue", "retry", "eventClickId", "replyClickId", "reportUrl", "staleTap", "parseHandoffUrl", "deviceClass", "firstLaunchState", "retryDelay", "installReferrer", "userId", "returnNote", "screenNote" })
                 Assert.True(v.GetProperty(section).GetArrayLength() > 0, section);
         }
 
@@ -46,7 +46,10 @@ namespace Strait.Tests
             Assert.Equal(StraitCore.UserIdMax, c.GetProperty("USER_ID_MAX").GetInt32());
             Assert.Equal(StraitCore.ReturnDays, c.GetProperty("RETURN_DAYS").EnumerateArray().Select(d => d.GetInt32()).ToArray());
             Assert.Equal(StraitCore.DayMs, c.GetProperty("DAY_MS").GetInt64());
-            Assert.Equal(9, c.EnumerateObject().Count());
+            Assert.Equal(StraitCore.ScreenWindowMs, c.GetProperty("SCREEN_WINDOW_MS").GetInt64());
+            // J15 / B30 (the update gate) is not in the Unity SDK: UPDATE_LINK_TTL_MS is skipped by name, any other
+            // unknown constant still fails (the pendingUpdateLinkDue group is exempt in spec-pin.json).
+            Assert.Equal(10, c.EnumerateObject().Count(p => p.Name != "UPDATE_LINK_TTL_MS"));
             Assert.Equal(new[] { 1, 7, 30 }, StraitCore.ReturnDays);
             Assert.Equal(86_400_000L, StraitCore.DayMs);
             Assert.Equal(2000, AppStateTracker.ResumeWindowMs);
@@ -102,6 +105,32 @@ namespace Strait.Tests
                 Assert.True(x.GetProperty("firstLaunch").GetBoolean() == got.FirstLaunch, $"{name}: firstLaunch");
                 Assert.True(x.GetProperty("clearFlag").GetBoolean() == got.ClearFlag, $"{name}: clearFlag");
                 Assert.True(StrOrNull(x.GetProperty("storeInstallTime")) == got.StoreInstallTime, $"{name}: storeInstallTime '{got.StoreInstallTime}'");
+            }
+        }
+
+        /// <summary>B29 (shared-spec ADR 0013). A <c>last</c> this SDK can't hold (openId not a string, at missing or not a number) is no last open.</summary>
+        [Fact]
+        public void ScreenNoteVectors()
+        {
+            var cases = Vectors().GetProperty("screenNote");
+            Assert.True(cases.GetArrayLength() >= 20);
+            foreach (var c in cases.EnumerateArray())
+            {
+                var name = c.GetProperty("name").GetString();
+                var l = c.GetProperty("last");
+                LinkOpenMark? last = l.ValueKind == JsonValueKind.Object
+                    && l.TryGetProperty("openId", out var id) && id.ValueKind == JsonValueKind.String
+                    && l.TryGetProperty("at", out var at) && at.ValueKind == JsonValueKind.Number
+                    ? new LinkOpenMark(id.GetString()!, at.GetInt64()) : null;
+                var got = StraitCore.ScreenNote(c.GetProperty("screen").GetString(), last, c.GetProperty("now").GetInt64());
+                var e = c.GetProperty("expected");
+                if (e.ValueKind == JsonValueKind.Null) Assert.True(got == null, $"{name}: got {got?.Screen}");
+                else
+                {
+                    Assert.True(got != null, name);
+                    Assert.Equal(e.GetProperty("openId").GetString(), got!.OpenId);
+                    Assert.Equal(e.GetProperty("screen").GetString(), got.Screen);
+                }
             }
         }
 
