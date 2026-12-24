@@ -1,9 +1,10 @@
 // Quick start: add this component to a GameObject in your first scene.
-// It creates one client for the game's lifetime and routes every link.
-// Device fields come from StraitDevice.cs / StraitDevice.mm (the README's "Device fields" code);
-// /v1/match needs them. On Android, also supply the Play Install Referrer: see the README.
+// It creates one client for the game's lifetime and routes every link: the launch link, links while the game runs,
+// and the deferred link after an install. The native bridges (device fields, install time, Play Install Referrer,
+// PlayerPrefs) come with the package (StraitUnity.Config). On Android, the Play referrer also needs Google's Install
+// Referrer library: EDM4U adds it from the package, else see the README.
+// Upgrading from 0.9.x? The old sample's StraitDevice.cs / .mm and PlayerPrefsStore can stay or go: nothing collides.
 using System.Collections.Generic;
-using System.Threading.Tasks;
 using Strait;
 using UnityEngine;
 
@@ -19,17 +20,7 @@ public class StraitBootstrap : MonoBehaviour
     async void Start()
     {
         DontDestroyOnLoad(gameObject);
-        Client = new StraitClient(new StraitConfig
-        {
-            PublishableKey = publishableKey,
-            Endpoint = endpoint,
-            Storage = new PlayerPrefsStore(),
-            Platform = Application.platform == RuntimePlatform.Android ? "android"
-                     : Application.platform == RuntimePlatform.IPhonePlayer ? "ios" : "other",
-            DeviceFields = StraitDevice.Collect,        // without them /v1/match answers 400 and the install is never matched
-            DeviceClass = StraitDevice.Class,           // phone / tablet on open reports (iPad taps)
-            InstallTime = StraitDevice.InstallTime,     // reinstalls from a link: PlayerPrefs comes back from backups (B6a)
-        });
+        Client = new StraitClient(StraitUnity.Config(publishableKey, endpoint));
 
         Client.OnLink += e =>                           // past events are replayed to late subscribers
         {
@@ -37,30 +28,11 @@ public class StraitBootstrap : MonoBehaviour
             else Debug.Log($"Link not matched: {e.Kind} ({e.Reason})");
         };
 
-        Application.deepLinkActivated += url => _ = Client.HandleUrl(url);
-        await Client.Start(Application.absoluteURL);    // launch link, then the once-per-install deferred check
+        await StraitUnity.Connect(Client);              // links while running + lifecycle, then the launch link and the deferred check
     }
-
-    void OnApplicationPause(bool paused) => Client?.OnAppState(paused ? AppLifecycle.Background : AppLifecycle.Active);
-    void OnApplicationFocus(bool focused) => Client?.OnAppState(focused ? AppLifecycle.Active : AppLifecycle.Inactive);
-    void OnDestroy() => Client?.Stop();
 
     void Route(string path, IReadOnlyDictionary<string, string> query)
     {
         Debug.Log($"Open {path}");                      // load the right scene / screen here
-    }
-}
-
-/// <summary>Keeps the deferred-check flag and unsent open reports across launches.</summary>
-public sealed class PlayerPrefsStore : IKeyValueStore
-{
-    public Task<string> GetItemAsync(string key) =>
-        Task.FromResult(PlayerPrefs.HasKey(key) ? PlayerPrefs.GetString(key) : null);
-
-    public Task SetItemAsync(string key, string value)
-    {
-        PlayerPrefs.SetString(key, value);
-        PlayerPrefs.Save();
-        return Task.CompletedTask;
     }
 }
