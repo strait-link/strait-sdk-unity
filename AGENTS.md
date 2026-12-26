@@ -51,7 +51,7 @@ These steps need a person. Don't guess, invent values or work around them; stop 
 
 - **Signup and workspace**: creating the Strait account and workspace at https://app.straitlink.in (there is no API for it).
 - **Keys**: the publishable key (`st_pub_live_…`) and, for server code only, the secret key. Ask the human to paste the publishable key; never ask for the secret key to go into the app.
-- **Dashboard settings**: the app's Android package + SHA-256 fingerprints, iPhone Team ID + bundle id, the workspace handle (Dashboard → Settings). Custom link domains are coming soon.
+- **Dashboard settings**: the app's Android package + SHA-256 fingerprints, iPhone Team ID + bundle id, the workspace handle (Dashboard → Settings). A workspace can also use its own custom link domain.
 - **Store and signing**: the Play App Signing SHA-256 (Play Console → App integrity), Google Play / App Store uploads, Apple Team ID and entitlements in the exported Xcode project.
 - **A real phone**: the final tap test below. Simulators and the editor can't prove that a verified link opens the app.
 
