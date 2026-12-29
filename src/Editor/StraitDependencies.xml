@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- External Dependency Manager for Unity (EDM4U) reads this file and adds Google's Play Install Referrer library to the
+     Android build, so StraitUnity.PlayInstallReferrer can read the install's Play referrer (contract B7, B26).
+     Without EDM4U, add the same line to your mainTemplate.gradle dependencies (see the README). -->
+<dependencies>
+  <androidPackages>
+    <androidPackage spec="com.android.installreferrer:installreferrer:2.2" />
+  </androidPackages>
+</dependencies>

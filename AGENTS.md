@@ -25,21 +25,16 @@ Keep `?path=src`. Android also needs `com.android.installreferrer:installreferre
 ## Receive links: the one pattern
 
 ```csharp
-Client = new StraitClient(new StraitConfig {
-    PublishableKey = "st_pub_live_…",          // never the secret key
-    Endpoint = "https://hilltop.strait.link",         // the workspace's link domain
-    Storage = new PlayerPrefsStore(),
-    Platform = /* "android" | "ios" | "other" */,
-    DeviceFields = StraitDevice.Collect,       // browser-equivalent values; not Screen.width
-    InstallReferrer = Application.platform == RuntimePlatform.Android ? PlayReferrer.Get : null,
-});
+Client = new StraitClient(StraitUnity.Config(
+    "st_pub_live_…",                           // never the secret key
+    "https://hilltop.strait.link"));           // the workspace's link domain
 Client.OnLink += e => { if (e.Matched) Route(e.Path, e.Params); };    // past events replay
-Application.deepLinkActivated += url => _ = Client.HandleUrl(url);     // while running
-await Client.Start(Application.absoluteURL);                           // launch link + deferred check
+await StraitUnity.Connect(Client);             // launch link, links while running, lifecycle, deferred check
 ```
 
-Forward `OnApplicationPause` / `OnApplicationFocus` to `Client.OnAppState(...)`. On WebGL set
-`Transport = new UnityWebRequestTransport()`.
+`StraitUnity.Config` wires PlayerPrefs storage, the platform, device fields, phone/tablet, install time and the Android
+Play Install Referrer (`src/Unity/StraitUnity.cs`); don't hand-write them. Change a field on the returned config before
+creating the client. On WebGL set `Transport = new UnityWebRequestTransport()`.
 
 Conversions: `await Client.TrackEvent("purchase", value: 4.99, currency: "USD", eventId: order.Id)` attaches the tap id
 automatically. Your user: `Client.SetUserId(user.Id)` after sign-in, `Client.SetUserId(null)` on sign-out; later events

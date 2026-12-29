@@ -39,6 +39,10 @@
     "package.json.meta",
     "Plugins",
     "Plugins.meta",
+    "Unity",
+    "Unity.meta",
+    "Editor",
+    "Editor.meta",
     "Samples~"
   ]
 }

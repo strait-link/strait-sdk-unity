@@ -4,7 +4,8 @@
 // - StraitClipboard_ReadText: UIPasteboard.general.string. This READS the clipboard, so iOS shows its
 //   "Allow Paste" prompt. The SDK calls it only when the workspace turned on Paste handoff (read live from
 //   the engine's /v1/match reply), device matching found nothing, and detection said a web URL is probably there.
-// Not compiled in this repository's CI (which is .NET only); it is compiled by Xcode in the game's iOS build.
+// CI compiles it for iPhone and the simulator and runs the detect call on a simulator (scripts/native-check.sh);
+// the game's iOS build compiles it with Xcode.
 #import <UIKit/UIKit.h>
 #include <string.h>
 #include <stdlib.h>

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (0.10.0)
+
+- **The native bridges ship in the package** (ledger GAP-19, ADR 0002): a new `Strait.Sdk.Unity` assembly with
+  `StraitUnity.Config(key, endpoint)` (PlayerPrefs storage, device fields, phone or tablet, install time and, on Android,
+  the Play Install Referrer, all wired) and `StraitUnity.Connect(client)` (links while the game runs, lifecycle through a
+  hidden `StraitLifecycle` object, then the launch link and the deferred check). iOS device fields come from
+  `Plugins/iOS/StraitDevice.mm` (symbols `StraitDevice_*`, so an old sample copy doesn't collide). Android's Play
+  referrer library is added by EDM4U from `Editor/StraitDependencies.xml` (or one `mainTemplate.gradle` line). Direct and
+  deferred links now work with two calls instead of README code. The Quick start sample uses them (its
+  `StraitDevice.cs` / `.mm` are gone). The C# client is unchanged and stays the one link engine. CI compiles the bridges
+  for the editor, Android and iOS against Unity API stubs, and `scripts/native-check.sh` (CI job `native`) compiles the iOS
+  plugins for iPhone and the simulator, runs them on an iPhone simulator, and checks every Android class, method and
+  field the bridge calls by name against `android.jar` and Install Referrer 2.2. Not yet run in the Unity editor or on
+  a phone.
+
 ## 0.9.9 (22 Dec 2026)
 
 - `StraitClient.ScreenShown(name)` (contract B29, shared-spec ADR 0013): call it on the screen your router opened
